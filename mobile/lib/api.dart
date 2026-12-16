@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'signing.dart';
+import 'play_enrollment.dart';
 import 'agent_memory.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
@@ -29,6 +30,15 @@ class Api {
     owner,
     (body) => post('/memory', body),
   );
+  PlayEnrollment? _play;
+  Future<void> ensureRegistered() async {
+    try {
+      await _play?.ensure();
+    } catch (_) {
+      throw const PlayVerificationFailed();
+    }
+  }
+
   Api._(this.signer, this.prefs, this.owner);
   static Future<Api> init() async {
     final prefs = await SharedPreferences.getInstance();
@@ -54,10 +64,34 @@ class Api {
       await prefs.setString('devicePublicKey', signer.publicKey);
       await prefs.setString('previousOwner', owner);
     }
-    return Api._(signer, prefs, owner);
+    final api = Api._(signer, prefs, owner);
+    if (Platform.isAndroid &&
+        kReleaseMode &&
+        await PlayEnrollment.channel.invokeMethod<bool>('installedByPlay') ==
+            true) {
+      api._play = PlayEnrollment(
+        host,
+        signer.publicKey,
+        prefs,
+        (body) => api._signedPost('/enroll', body),
+      );
+    }
+    return api;
   }
 
   Future<Json> post(String path, Json body) async {
+    await ensureRegistered();
+    try {
+      return await _signedPost(path, body);
+    } on DeviceDenied {
+      if (_play == null) rethrow;
+      await _play!.invalidate();
+      await ensureRegistered();
+      return _signedPost(path, body);
+    }
+  }
+
+  Future<Json> _signedPost(String path, Json body) async {
     final uri = Uri.https(host, path);
     final data = utf8.encode(jsonEncode(body));
     final headers = await signer.headers('POST', uri, data);
@@ -80,6 +114,7 @@ class Api {
   Future<WebSocket> browser() => _socket('/browse');
   Future<WebSocket> shell() => _socket('/shell');
   Future<WebSocket> _socket(String path) async {
+    await ensureRegistered();
     final uri = Uri.parse('wss://$host$path');
     return WebSocket.connect(
       uri.toString(),

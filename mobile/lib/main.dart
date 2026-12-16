@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'style.dart';
 import 'api.dart';
+import 'play_enrollment.dart';
 import 'browser.dart';
 import 'discover.dart';
 import 'connections.dart';
@@ -73,6 +74,13 @@ class _ChatState extends State<Chat> {
   @override
   void initState() {
     super.initState();
+    if (Platform.isAndroid) {
+      unawaited(
+        api.ensureRegistered().catchError((_) {
+          if (mounted) toast(context, PlayVerificationFailed.message);
+        }),
+      );
+    }
     final history = api.prefs.getString('chat');
     if (history != null) {
       messages.addAll((jsonDecode(history) as List).cast<Json>());
@@ -210,6 +218,8 @@ class _ChatState extends State<Chat> {
         tokens: res['contextTokens'],
         external: res['mode'] != 'answer',
       );
+    } on PlayVerificationFailed {
+      add(false, PlayVerificationFailed.message);
     } on DeviceDenied {
       add(false, '등록된 기기만 사용할 수 있어요. 햄치 프로필에서 기기 공개키를 복사해 등록해 주세요.');
     } catch (_) {

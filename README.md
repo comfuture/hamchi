@@ -12,7 +12,7 @@ Flutter로 만든 개인 에이전트입니다. 한 대화창에서 질문에 �
 
 ## 시작하기
 
-기본 Worker는 등록된 기기의 요청만 받습니다. 별도 환경을 구성할 때는 아래의 Worker 설정 후 본인 호스트를 지정하세요. 호스트명에 프로토콜이나 경로를 넣지 않습니다.
+Google Play에서 받은 Android 앱은 첫 실행 때 기기를 자동 등록합니다. iOS, 디버그 앱과 직접 설치한 APK는 아래의 수동 등록 절차를 따릅니다. 별도 환경을 구성할 때는 아래의 Worker 설정 후 본인 호스트를 지정하세요. 호스트명에 프로토콜이나 경로를 넣지 않습니다.
 
 ```sh
 cd mobile
@@ -76,11 +76,23 @@ npx wrangler secret list
 
 새 Worker에서만 32바이트 이상 난수로 만든 `VAULT_KEY`를 Worker secret으로 등록합니다. 기존 키를 교체하면 이전 데이터 복호화가 불가능합니다. 앱에 공급자 키나 Vault 키를 넣지 않습니다.
 
+### Google Play 자동 등록
+
+0.1.1(버전 코드 2)부터 Play에서 설치하거나 업데이트한 앱은 처음 열 때 기기 공개키를 등록합니다. 통신이 끊기면 다음 요청에서 재시도합니다. Play 스토어에 테스터 계정으로 로그인하고 기기가 Play 인증 상태인지 확인하세요. 등록 요청이 동시에 발생해도 한 번만 처리합니다.
+
+서명된 `/enroll` 요청으로 일회용 값을 받고 Worker 호스트, 기기 공개키, 일회용 값을 함께 해시해 [Play Integrity 표준 요청](https://developer.android.com/google/play/integrity/standard)의 `requestHash`로 보냅니다. Worker가 Google에서 토큰을 해독해 패키지, Play 앱 서명 인증서, 버전, 시각, 요청 해시와 [무결성 판정](https://developer.android.com/google/play/integrity/verdicts)을 확인합니다. `PLAY_RECOGNIZED`, `LICENSED`, `MEETS_DEVICE_INTEGRITY`가 모두 필요합니다. 등록 성공 여부는 설치 키별 Durable Object에 남기며 Google 토큰은 저장하지 않습니다.
+
+- 다른 환경에서는 Google Cloud 프로젝트에서 Play Integrity API를 켜고 Play Console에서 연결합니다. 앱의 `setCloudProjectNumber`와 Worker의 `integrity.js`에 있는 패키지 이름 및 Play **앱 서명** SHA-256 지문을 해당 앱에 맞추세요. 서명 키를 변경할 때도 새 지문을 확인하세요.
+- 연결된 프로젝트의 전용 서비스 계정 JSON은 Worker 디렉터리에서 `npx wrangler secret put PLAY_INTEGRITY_SERVICE_ACCOUNT < /secure/path/decoder.json`으로 등록하세요. 개인키는 앱이나 저장소에 포함하지 않습니다.
+- Play 판정은 신규 등록에만 사용합니다. 이후에는 등록된 키의 요청 서명을 확인합니다. 테스터 목록에서 제외해도 이미 등록된 키가 자동 해제되지는 않습니다. 특정 키의 접근을 막으려면 아래 수동 목록에서 해당 공개키의 값을 JSON `null`로 두고 반영하세요. 같은 계정이라도 재설치하거나 기기를 바꾸면 새로운 저장 공간이 생깁니다.
+
+### 수동 등록
+
 1. 햄치 프로필에서 **기기 공개키 복사**를 누릅니다. 관리자가 직접 신뢰하는 기기에서 받은 키만 등록하세요.
 2. 관리자는 `worker/.devices.local.json`에 공개키를 키로, 사용자별 64자리 소문자 16진수 식별자를 값으로 두는 JSON 객체를 관리합니다. 새 사용자마다 `openssl rand -hex 32`로 새 값을 만듭니다. 기존 설치를 이관할 때만 기존 Vault 식별자를 유지하세요. 같은 식별자를 공유하면 같은 Vault를 열게 됩니다.
 3. `worker/`에서 `npx wrangler secret put DEVICE_ALLOWLIST < .devices.local.json`을 실행합니다. 이 명령은 전체 목록을 교체합니다. 기존 등록을 유지하려면 최신 관리본에 항목을 추가하세요. 분실 기기는 목록에서 제거한 뒤 다시 반영합니다. 관리본은 저장소 밖에도 안전하게 백업하세요.
 
-개인키는 iOS 실기기의 Secure Enclave, 시뮬레이터의 Keychain, Android Keystore에서 사용합니다. HTTP와 브라우저 WebSocket 연결 요청마다 기기 키로 호스트, 메서드, 경로, 본문 해시, 시간, 일회용 난수, 공개키를 서명합니다. 서버는 등록된 공개키와 60초 이내의 시각을 검증하고, 사용자별 Durable Object에서 난수 재사용을 차단합니다. 등록 목록이 없으면 접근이 거부됩니다. 이 방식은 기기 키 소유를 확인하며 앱 바이너리 무결성이나 사용자 계정을 검증하지 않습니다. 앱 재설치 시 다시 등록해야 할 수 있습니다.
+개인키는 iOS 실기기의 Secure Enclave, 시뮬레이터의 Keychain, Android Keystore에서 사용합니다. HTTP와 브라우저 WebSocket 연결 요청마다 기기 키로 호스트, 메서드, 경로, 본문 해시, 시간, 일회용 난수, 공개키를 서명합니다. 서버는 등록된 공개키와 60초 이내의 시각을 검증하고, 사용자별 Durable Object에서 난수 재사용을 차단합니다. Play 검증이나 수동 등록을 마친 키만 서비스에 접근할 수 있습니다. 수동 등록 시에는 앱 무결성을 검증하지 않습니다.
 
 ## 데이터와 한도
 

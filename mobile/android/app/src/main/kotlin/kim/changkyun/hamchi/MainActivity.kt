@@ -3,6 +3,9 @@ package kim.changkyun.hamchi
 import android.app.NotificationManager
 import android.content.Intent
 import android.os.Build
+import com.google.android.play.core.integrity.IntegrityManagerFactory
+import com.google.android.play.core.integrity.StandardIntegrityManager.PrepareIntegrityTokenRequest
+import com.google.android.play.core.integrity.StandardIntegrityManager.StandardIntegrityTokenRequest
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.installations.FirebaseInstallations
@@ -86,6 +89,37 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hamchi/integrity")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "installedByPlay" -> {
+                        @Suppress("DEPRECATION")
+                        val installer = runCatching {
+                            if (Build.VERSION.SDK_INT >= 30) {
+                                packageManager.getInstallSourceInfo(packageName).installingPackageName
+                            } else {
+                                packageManager.getInstallerPackageName(packageName)
+                            }
+                        }.getOrNull()
+                        result.success(installer == "com.android.vending")
+                    }
+                    "token" -> {
+                        val hash = call.arguments as String
+                        val manager = IntegrityManagerFactory.createStandard(applicationContext)
+                        val prepare = PrepareIntegrityTokenRequest.builder()
+                            .setCloudProjectNumber(142027177188L)
+                            .build()
+                        manager.prepareIntegrityToken(prepare)
+                            .onSuccessTask { provider ->
+                                provider.request(StandardIntegrityTokenRequest.builder()
+                                    .setRequestHash(hash).build())
+                            }
+                            .addOnSuccessListener { result.success(it.token()) }
+                            .addOnFailureListener { result.error("integrity", "Play verification failed", null) }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
         notifications = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hamchi/notifications")
         notifications?.setMethodCallHandler { call, result ->
             when (call.method) {

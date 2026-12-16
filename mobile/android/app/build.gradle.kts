@@ -70,6 +70,7 @@ if (file("google-services.json").isFile || file("src/release/google-services.jso
 }
 
 dependencies {
+    implementation("com.google.android.play:integrity:1.6.0")
     implementation(platform("com.google.firebase:firebase-bom:35.3.0"))
     implementation("com.google.firebase:firebase-messaging")
     implementation("com.google.firebase:firebase-installations")

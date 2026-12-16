@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'api.dart';
+import 'play_enrollment.dart';
 import 'voice.dart';
 import 'call_history.dart';
 import 'call_tools.dart';
@@ -58,6 +59,8 @@ class _VoiceViewState extends State<VoiceView> {
       update(
         e is DailyLimit
             ? '오늘의 통화 횟수를 다 썼어요.'
+            : e is PlayVerificationFailed
+            ? 'Google Play 인증을 다시 시도해 주세요.'
             : e is DeviceDenied
             ? '등록되지 않은 기기예요'
             : '마이크 권한과 연결을 확인해 주세요.',
