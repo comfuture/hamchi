@@ -36,7 +36,7 @@ export default {
       if (socket) return browse(env, vault, ctx);
       if (raw.length > 48000) return reply({}, 413);
       const body = JSON.parse(raw);
-      if (path === "/voice") return reply(await voice(env));
+      if (path === "/voice") return reply(await voice(env, body));
       if (path === "/chat") return reply(await chat(env, body));
       if (path === "/connections") {
         if (body.op === "save") await vault.save(...connection(body));

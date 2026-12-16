@@ -93,3 +93,25 @@ test("web research returns distinct sources without launching a browser", async 
   assert.equal(data.sources.length, 1);
   assert.equal(data.task, undefined);
 });
+test("voice preset and instructions are scoped to each new session", async () => {
+  const sessions = [];
+  const env = {
+    AI: {
+      gateway: () => ({
+        run: async ([req]) => {
+          sessions.push(req.query.session);
+          return Response.json({ value: "secret" });
+        },
+      }),
+    },
+  };
+  await voice(env);
+  await voice(env, { voice: "cedar", instructions: "존댓말로" });
+  await voice(env, { voice: "unknown" });
+  assert.deepEqual(
+    sessions.map((s) => s.audio.output.voice),
+    ["shimmer", "cedar", "shimmer"],
+  );
+  assert.match(sessions[1].instructions, /존댓말로/);
+  assert.doesNotMatch(sessions[2].instructions, /존댓말로/);
+});
