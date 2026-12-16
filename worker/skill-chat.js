@@ -15,7 +15,13 @@ const suggestions = {
 export async function selectSkill(library, name) {
   const row = await library.get(name);
   if (!row.enabled && !row.connector) throw Error("disabled");
-  return { name: row.name, revision: row.revision, document: row.document };
+  const lessons = await library.lessons(row.name, row.revision);
+  return {
+    name: row.name,
+    revision: row.revision,
+    document: row.document,
+    ...(lessons.length ? { lessons } : {}),
+  };
 }
 export async function routeSkill(env, owner, body) {
   const library = new SkillLibrary(env.REGISTRY, owner);
@@ -109,18 +115,19 @@ export async function routeSkill(env, owner, body) {
 export async function trackSkillRun(env, owner, id, status, log) {
   const skill = log?.entries?.[0]?.skill;
   if (!skill) return;
-  const errors = log.entries.filter(
-    (e) => e.kind === "result" && e.failed,
-  ).length;
+  const failed = log.entries.filter((e) => e.kind === "result" && e.failed);
   await env.REGISTRY.prepare(
-    "INSERT OR IGNORE INTO skill_runs(owner,name,revision,job,status,tools,errors,updated) SELECT owner,name,revision,?,?,?,?,? FROM skills WHERE owner=? AND name=? AND revision=?",
+    "INSERT OR IGNORE INTO skill_runs(owner,name,revision,job,status,tools,errors,updated,search_errors,browser_errors,shell_errors) SELECT owner,name,revision,?,?,?,?,?,?,?,? FROM skills WHERE owner=? AND name=? AND revision=?",
   )
     .bind(
       id,
       status,
       log.count,
-      errors,
+      failed.length,
       Date.now(),
+      ...["search", "browser", "shell"].map(
+        (tool) => failed.filter((e) => e.tool === tool).length,
+      ),
       owner,
       skill.name,
       skill.revision,

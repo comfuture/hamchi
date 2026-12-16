@@ -114,7 +114,13 @@ export async function preview({ source, repo: repository, name }) {
     return { ...parseSkill(document, url.split("/").at(-2)), source: url };
   }
   if (!repo.test(repository) || !validName(name)) throw Error("repository");
-  for (const dir of ["skills/", ".agents/skills/", ".claude/skills/", ""]) {
+  for (const dir of [
+    ...(repository === "openai/skills" ? ["skills/.curated/"] : []),
+    "skills/",
+    ".agents/skills/",
+    ".claude/skills/",
+    "",
+  ]) {
     try {
       return await preview({
         source:
@@ -147,10 +153,31 @@ export class SkillLibrary {
   }
   async stats(name, revision) {
     return this.sql(
-      "SELECT COUNT(*) AS runs,COALESCE(SUM(errors),0) AS errors,COALESCE(SUM(status='failed'),0) AS failures,COALESCE(SUM(tools),0) AS tools FROM skill_runs WHERE owner=? AND name=? AND revision=?",
+      "SELECT COUNT(*) AS runs,COALESCE(SUM(errors),0) AS errors,COALESCE(SUM(status='failed'),0) AS failures,COALESCE(SUM(tools),0) AS tools,COALESCE(SUM(search_errors),0) AS searchErrors,COALESCE(SUM(browser_errors),0) AS browserErrors,COALESCE(SUM(shell_errors),0) AS shellErrors FROM skill_runs WHERE owner=? AND name=? AND revision=?",
       name,
       revision,
     ).first();
+  }
+  async lessons(name, revision) {
+    const { results } = await this.sql(
+      "SELECT search_errors,browser_errors,shell_errors FROM skill_runs WHERE owner=? AND name=? AND revision=? ORDER BY updated DESC LIMIT 5",
+      name,
+      revision,
+    ).all();
+    const advice = [];
+    if (results.some((r) => r.search_errors))
+      advice.push(
+        "검색 오류 이력이 있어요. 핵심 질의를 좁히고 중복 검색 대신 공식 자료를 확인하세요.",
+      );
+    if (results.some((r) => r.browser_errors))
+      advice.push(
+        "브라우저 오류 이력이 있어요. 접근 불가 시 반복하지 말고 공개 대체 출처와 확인한 범위를 제시하세요.",
+      );
+    if (results.some((r) => r.shell_errors))
+      advice.push(
+        "셸 오류 이력이 있어요. 실행 환경과 입력 형식을 먼저 확인하고 작은 예제로 검증하세요.",
+      );
+    return advice;
   }
   async get(name, revision) {
     if (!validName(name)) throw Error("name");

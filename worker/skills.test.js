@@ -144,3 +144,36 @@ test("use approved skills in chat and tasks, generate reviewable improvements wi
   });
   assert.equal(intent.reply.action.name, name);
 });
+test("adapt to recent errors, excluding raw tool data, and reset advice after recovery", async () => {
+  const REGISTRY = database(),
+    lib = new SkillLibrary(REGISTRY, "o");
+  const skill = await lib.save({ document });
+  const select = async () =>
+    (
+      await routeSkill({ REGISTRY }, "o", {
+        messages: [{ content: "@" + name + " test" }],
+      })
+    ).selected;
+  const record = (id, entries) =>
+    trackSkillRun({ REGISTRY }, "o", id, "complete", {
+      count: 1,
+      entries: [{ skill }, ...entries],
+    });
+  await record("demo", [
+    {
+      kind: "result",
+      failed: true,
+      tool: "browser",
+      output: "fixture-private",
+    },
+  ]);
+  const applied = await select();
+  assert.equal(applied.lessons.length, 1);
+  assert.match(applied.lessons[0], /브라우저/);
+  assert(!JSON.stringify(applied).includes("fixture-private"));
+  assert.equal((await lib.stats(name, 1)).browserErrors, 1);
+  assert.equal((await lib.get(name)).document, document);
+  await new Promise((r) => setTimeout(r, 5));
+  for (let i = 0; i < 5; i++) await record("ok" + i, []);
+  assert.equal((await select()).lessons, undefined);
+});

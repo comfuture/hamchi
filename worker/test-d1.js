@@ -20,6 +20,12 @@ export function database() {
       "utf8",
     ),
   );
+  db.exec(
+    readFileSync(
+      new URL("./migrations/0004_skill_feedback.sql", import.meta.url),
+      "utf8",
+    ),
+  );
   return {
     prepare(sql) {
       return {
