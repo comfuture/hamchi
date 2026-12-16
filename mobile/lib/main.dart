@@ -72,6 +72,7 @@ class _ChatState extends State<Chat> {
     api,
     awaiting: pendingJobs,
     onAnswers: receiveAnswers,
+    onLink: openBrowser,
   );
   late final AppLifecycleListener lifecycle;
   List<String> pendingJobs() => [
@@ -642,12 +643,18 @@ class _ChatState extends State<Chat> {
                                     context,
                                     m['content'],
                                     m['role'] == 'user',
+                                    onLink: openBrowser,
                                   ),
                             key: ValueKey(i),
                           ),
                           if (m['job'] != null && m['answer'] is String)
                             Arrive(
-                              message(context, m['answer'], false),
+                              message(
+                                context,
+                                m['answer'],
+                                false,
+                                onLink: openBrowser,
+                              ),
                               key: ValueKey('answer-${m['job']}'),
                             ),
                           if (m['sources'] != null)

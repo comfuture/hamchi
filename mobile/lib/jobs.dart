@@ -22,7 +22,8 @@ String _clock(int time) {
 
 // One shared status poll for the chat and archive, regardless of the row count.
 class JobBoard extends ChangeNotifier {
-  JobBoard(this.api, {this.awaiting, this.onAnswers});
+  JobBoard(this.api, {this.awaiting, this.onAnswers, this.onLink});
+  final ValueChanged<String>? onLink;
   final List<String> Function()? awaiting;
   final ValueChanged<Map<String, String>>? onAnswers;
   final Api api;
@@ -78,7 +79,7 @@ class JobBoard extends ChangeNotifier {
   void open(BuildContext context, String id) {
     Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => JobDetails(api, id)),
+      MaterialPageRoute(builder: (_) => JobDetails(api, id, onLink: onLink)),
     ).then((_) {
       refresh();
     });
@@ -230,7 +231,8 @@ class _JobArchiveState extends State<JobArchive> {
 }
 
 class JobDetails extends StatefulWidget {
-  const JobDetails(this.api, this.id, {super.key});
+  const JobDetails(this.api, this.id, {super.key, this.onLink});
+  final ValueChanged<String>? onLink;
   final Api api;
   final String id;
   @override
@@ -332,7 +334,7 @@ class _JobDetailsState extends State<JobDetails> {
                         style: const TextStyle(color: muted, fontSize: 13),
                       ),
                     ),
-                  message(context, e['message'], false),
+                  message(context, e['message'], false, onLink: widget.onLink),
                 ],
               ],
               if (active)

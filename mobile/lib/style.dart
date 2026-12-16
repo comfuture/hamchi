@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 
 const bg = Color(0xff101115),
     surface = Color(0xff1c1d23),
@@ -266,34 +267,100 @@ class PlatformSurface extends StatelessWidget {
   }
 }
 
-Widget message(BuildContext context, String text, bool mine, {Widget? child}) =>
-    Align(
-      alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-      child: Container(
-        margin: const EdgeInsets.only(top: 10),
-        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
-        constraints: BoxConstraints(
-          maxWidth: MediaQuery.sizeOf(context).width * .82,
+const _body = TextStyle(
+  color: Color(0xfff7f7fc),
+  fontSize: 16,
+  height: 1.46,
+  letterSpacing: -.25,
+);
+
+Widget _answer(BuildContext context, String text, ValueChanged<String> onLink) {
+  final heading = _body.copyWith(fontWeight: FontWeight.bold, height: 1.35);
+  final cell = _body.copyWith(fontSize: 14);
+  return SelectionArea(
+    child: MarkdownBody(
+      data: text,
+      fitContent: true,
+      softLineBreak: true,
+      // Never fetch images or access local files from model-supplied markup.
+      imageBuilder: (_, _, alt) => Text(alt ?? '', style: _body),
+      onTapLink: (_, href, _) {
+        final uri = Uri.tryParse(href ?? '');
+        if (uri != null &&
+            uri.scheme == 'https' &&
+            uri.host.isNotEmpty &&
+            uri.userInfo.isEmpty) {
+          onLink(uri.toString());
+        }
+      },
+      styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
+        p: _body,
+        h1: heading.copyWith(fontSize: 21),
+        h2: heading.copyWith(fontSize: 19),
+        h3: heading.copyWith(fontSize: 17),
+        h4: heading,
+        h5: heading,
+        h6: heading,
+        a: const TextStyle(
+          color: lilac,
+          decoration: TextDecoration.underline,
+          decorationColor: lilac,
         ),
-        decoration: BoxDecoration(
-          color: mine ? purple : bubble,
-          borderRadius: BorderRadius.only(
-            topLeft: const Radius.circular(22),
-            topRight: const Radius.circular(22),
-            bottomLeft: Radius.circular(mine ? 22 : 7),
-            bottomRight: Radius.circular(mine ? 7 : 22),
-          ),
+        listBullet: _body.copyWith(color: lilac),
+        listIndent: 24,
+        blockSpacing: 10,
+        code: _body.copyWith(
+          fontFamily: 'monospace',
+          fontSize: 14,
+          backgroundColor: surface,
         ),
-        child:
-            child ??
-            SelectableText(
-              text,
-              style: const TextStyle(
-                color: Color(0xfff7f7fc),
-                fontSize: 16,
-                height: 1.46,
-                letterSpacing: -.25,
-              ),
-            ),
+        codeblockDecoration: pill(surface, 10),
+        blockquoteDecoration: const BoxDecoration(
+          border: Border(left: BorderSide(color: lilac, width: 3)),
+        ),
+        tableColumnWidth: const IntrinsicColumnWidth(),
+        tableScrollbarThumbVisibility: true,
+        tablePadding: const EdgeInsets.only(bottom: 9),
+        tableBorder: TableBorder.all(color: Colors.white24),
+        tableHead: cell.copyWith(color: lilac, fontWeight: FontWeight.bold),
+        tableHeadCellsDecoration: const BoxDecoration(color: surface),
+        tableBody: cell,
+        tableCellsPadding: const EdgeInsets.symmetric(
+          horizontal: 9,
+          vertical: 7,
+        ),
       ),
-    );
+    ),
+  );
+}
+
+Widget message(
+  BuildContext context,
+  String text,
+  bool mine, {
+  Widget? child,
+  ValueChanged<String>? onLink,
+}) => Align(
+  alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+  child: Container(
+    margin: const EdgeInsets.only(top: 10),
+    padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
+    constraints: BoxConstraints(
+      maxWidth: MediaQuery.sizeOf(context).width * .82,
+    ),
+    decoration: BoxDecoration(
+      color: mine ? purple : bubble,
+      borderRadius: BorderRadius.only(
+        topLeft: const Radius.circular(22),
+        topRight: const Radius.circular(22),
+        bottomLeft: Radius.circular(mine ? 22 : 7),
+        bottomRight: Radius.circular(mine ? 7 : 22),
+      ),
+    ),
+    child:
+        child ??
+        (!mine && onLink != null
+            ? _answer(context, text, onLink)
+            : SelectableText(text, style: _body)),
+  ),
+);
