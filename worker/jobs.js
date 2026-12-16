@@ -81,7 +81,7 @@ export class AgentJob extends WorkflowEntrypoint {
     try {
       for (let i = 0; i <= maxSteps; i++) {
         const n = i * 2 + 1;
-        const action = await step.do(
+        const plannedTool = await step.do(
           "plan-" + i,
           {
             retries: { limit: 2, delay: "3 seconds", backoff: "exponential" },
@@ -90,6 +90,8 @@ export class AgentJob extends WorkflowEntrypoint {
           async () => {
             const log = await vault().task(id);
             if (log.status !== "running") return null;
+            // A retry after a committed event must replay the existing decision.
+            if (log.seq >= n) return log.entries[n]?.tool;
             const a = await decide(this.env, log.entries, i === maxSteps);
             const done = a.tool === "finish";
             await vault().taskEvent(
@@ -98,17 +100,22 @@ export class AgentJob extends WorkflowEntrypoint {
               { kind: done ? "answer" : "tool", ...a },
               done ? "complete" : "running",
             );
-            return a;
+            // Only checkpoint the tool name. Keep commands and answers in
+            // the encrypted event stream instead of workflow step outputs.
+            return a.tool;
           },
         );
-        if (!action || action.tool === "finish") return;
+        if (!plannedTool || plannedTool === "finish") return;
         for (let attempt = 0; attempt < 12; attempt++) {
           const state = await step.do(
             "tool-" + i + "-" + attempt,
             { retries: { limit: 0, delay: "1 second" }, timeout: "90 seconds" },
             async () => {
-              if ((await vault().taskStatus(id)).status !== "running")
-                return "stop";
+              const task = await vault().task(id, n - 1);
+              if (task.status !== "running") return "stop";
+              if (task.seq > n) return "next";
+              const action = task.entries[0];
+              if (action?.tool !== plannedTool) throw Error("stale action");
               let result;
               try {
                 result = await execute(this.env, owner, action);
