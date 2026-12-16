@@ -142,6 +142,8 @@ class _ChatState extends State<Chat> {
         res = await api.post('/chat', {...body, 'observation': obs});
       }
       add(false, res['text']);
+    } on DeviceDenied {
+      add(false, '등록된 기기만 사용할 수 있어요. 햄치 프로필에서 기기 공개키를 복사해 등록해 주세요.');
     } catch (_) {
       add(false, '연결하지 못했어요. 잠시 후 다시 보내 주세요.');
     } finally {
@@ -189,6 +191,19 @@ class _ChatState extends State<Chat> {
             onTap: () {
               Navigator.pop(context);
               push(VaultView(api));
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.phonelink_lock_rounded),
+            title: const Text('기기 공개키 복사'),
+            trailing: const Icon(Icons.copy, size: 20),
+            onTap: () async {
+              await Clipboard.setData(
+                ClipboardData(text: api.signer.publicKey),
+              );
+              if (!mounted) return;
+              Navigator.pop(context);
+              toast(context, '등록용 공개키를 복사했어요.');
             },
           ),
           const SizedBox(height: 16),
