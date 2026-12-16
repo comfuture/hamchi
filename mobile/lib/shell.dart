@@ -286,14 +286,6 @@ class _ShellPageState extends State<ShellPage> {
                         ],
                       ),
                     ),
-                    if (MediaQuery.viewInsetsOf(context).bottom == 0)
-                      const Padding(
-                        padding: EdgeInsets.fromLTRB(18, 0, 18, 10),
-                        child: Text(
-                          '두 셸은 파일을 공유해요. 마지막 셸을 닫으면 파일이 사라져요.',
-                          style: TextStyle(fontSize: 12, color: muted),
-                        ),
-                      ),
                   ],
                 ),
         ),
