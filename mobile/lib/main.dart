@@ -67,6 +67,16 @@ class ChatState extends State<Chat> {
   final input = TextEditingController(), scroll = ScrollController();
   final messages = <Json>[];
   bool busy = false;
+  final draft = ValueNotifier('');
+  Timer? _paint;
+  int? _streamedTurn;
+
+  void _stopDraft() {
+    _paint?.cancel();
+    _paint = null;
+    draft.value = '';
+  }
+
   late final browsers = BrowserTabs(api);
   final shells = ShellHub();
   late final jobs = JobBoard(
@@ -191,6 +201,8 @@ class ChatState extends State<Chat> {
   @override
   void dispose() {
     lifecycle.dispose();
+    _paint?.cancel();
+    draft.dispose();
     notifications?.dispose();
     jobs.dispose();
     shells.dispose();
@@ -298,7 +310,22 @@ class ChatState extends State<Chat> {
         'agent': true,
         'tableColumns': replyColumns(context),
       };
-      var res = await api.post('/chat', body);
+      final partial = StringBuffer();
+      void receive(String delta) {
+        if (!mounted) return;
+        partial.write(delta);
+        // Limit Markdown layout to the active bubble, at most once per frame group.
+        if (draft.value.isEmpty) {
+          draft.value = partial.toString();
+        } else {
+          _paint ??= Timer(const Duration(milliseconds: 50), () {
+            _paint = null;
+            if (mounted) draft.value = partial.toString();
+          });
+        }
+      }
+
+      var res = await api.chat(body, receive);
       if (!mounted) return;
       if (res['job'] case final String id) {
         messages.last.remove('turn');
@@ -315,8 +342,10 @@ class ChatState extends State<Chat> {
           add(false, '브라우저에서 결과를 읽지 못했어요. 다른 검색어나 주소로 다시 시도해 주세요.');
           return;
         }
-        res = await api.post('/chat', {...body, 'observation': obs});
+        res = await api.chat({...body, 'observation': obs}, receive);
+        if (!mounted) return;
       }
+      if (partial.isNotEmpty) _streamedTurn = turn;
       add(
         false,
         res['text'],
@@ -333,6 +362,7 @@ class ChatState extends State<Chat> {
       add(false, '연결하지 못했어요. 잠시 후 다시 보내 주세요.');
     } finally {
       if (mounted) {
+        _stopDraft();
         api.memory.schedule(messages);
         setState(() => busy = false);
       }
@@ -739,6 +769,10 @@ class ChatState extends State<Chat> {
                                     m['role'] == 'user',
                                     onLink: openSource,
                                   ),
+                            animate:
+                                _streamedTurn == null ||
+                                m['role'] != 'assistant' ||
+                                m['turn'] != _streamedTurn,
                             key: m['job'] != null
                                 ? GlobalObjectKey(m)
                                 : ValueKey(i),
@@ -805,7 +839,22 @@ class ChatState extends State<Chat> {
                         BrowserHistory(browsers, key: ObjectKey(browsers)),
                         if (busy)
                           Arrive(
-                            message(context, '', false, child: const Dots()),
+                            ValueListenableBuilder<String>(
+                              valueListenable: draft,
+                              builder: (context, partial, _) => partial.isEmpty
+                                  ? message(
+                                      context,
+                                      '',
+                                      false,
+                                      child: const Dots(),
+                                    )
+                                  : message(
+                                      context,
+                                      partial,
+                                      false,
+                                      onLink: openSource,
+                                    ),
+                            ),
                             key: const ValueKey('pending'),
                           ),
                       ],

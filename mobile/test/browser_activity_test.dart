@@ -53,6 +53,9 @@ class _ChatApi extends _Api {
   AgentMemory get memory => _memory;
   final requests = <Json>[];
   @override
+  Future<Json> chat(Json body, ValueChanged<String> onDelta) =>
+      post('/chat', body);
+  @override
   Future<Json> post(String path, Json body) async {
     requests.add(body);
     return requests.length == 1

@@ -179,11 +179,12 @@ class Dots extends StatelessWidget {
 }
 
 class Arrive extends StatelessWidget {
-  const Arrive(this.child, {super.key});
+  const Arrive(this.child, {super.key, this.animate = true});
+  final bool animate;
   final Widget child;
   @override
   Widget build(BuildContext context) => TweenAnimationBuilder<double>(
-    tween: Tween(begin: 0, end: 1),
+    tween: Tween(begin: animate ? 0 : 1, end: 1),
     curve: Curves.easeOutCubic,
     duration: const Duration(milliseconds: 340),
     builder: (_, t, w) => Opacity(

@@ -12,6 +12,24 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 typedef Json = Map<String, dynamic>;
 
+Future<Json> decodeChatStream(
+  Stream<List<int>> bytes,
+  ValueChanged<String> onDelta,
+) async {
+  await for (final line
+      in bytes.transform(utf8.decoder).transform(const LineSplitter())) {
+    if (line.trim().isEmpty) continue;
+    final frame = jsonDecode(line) as Json;
+    if (frame['result'] case final Json result) return result;
+    if (frame['delta'] case final String delta) {
+      onDelta(delta);
+    } else {
+      throw const FormatException('Invalid chat stream');
+    }
+  }
+  throw const FormatException('Incomplete chat stream');
+}
+
 class Api {
   static const host = String.fromEnvironment(
     'WORKER',
@@ -73,42 +91,66 @@ class Api {
         host,
         signer.publicKey,
         prefs,
-        (body) => api._signedPost('/enroll', body),
+        (body) => api._signedPost('/enroll', body, null),
       );
     }
     return api;
   }
 
-  Future<Json> post(String path, Json body) async {
+  Future<Json> post(String path, Json body) => _post(path, body, null);
+  Future<Json> chat(Json body, ValueChanged<String> onDelta) =>
+      _post('/chat', {...body, 'stream': true}, onDelta);
+
+  Future<Json> _post(
+    String path,
+    Json body,
+    ValueChanged<String>? onDelta,
+  ) async {
     await ensureRegistered();
     try {
-      return await _signedPost(path, body);
+      return await _signedPost(path, body, onDelta);
     } on DeviceDenied {
       if (_play == null) rethrow;
       await _play!.invalidate();
       await ensureRegistered();
-      return _signedPost(path, body);
+      return _signedPost(path, body, onDelta);
     }
   }
 
-  Future<Json> _signedPost(String path, Json body) async {
+  Future<Json> _signedPost(
+    String path,
+    Json body,
+    ValueChanged<String>? onDelta,
+  ) async {
     final uri = Uri.https(host, path);
     final data = utf8.encode(jsonEncode(body));
     final headers = await signer.headers('POST', uri, data);
-    final response = await http
-        .post(
-          uri,
-          headers: {...headers, 'Content-Type': 'application/json'},
-          body: data,
-        )
-        .timeout(const Duration(seconds: 60));
-    if (response.statusCode == 429) throw const DailyLimit();
-    if (response.statusCode == 403) throw const DeviceDenied();
-    final result = jsonDecode(utf8.decode(response.bodyBytes)) as Json;
-    if (response.statusCode != 200) {
-      throw Exception(result['error'] ?? '연결에 실패했어요.');
+    final client = http.Client();
+    const timeout = Duration(seconds: 60);
+    try {
+      final request = http.Request('POST', uri)
+        ..headers.addAll({...headers, 'Content-Type': 'application/json'})
+        ..bodyBytes = data;
+      final response = await client.send(request).timeout(timeout);
+      if (response.statusCode == 429) throw const DailyLimit();
+      if (response.statusCode == 403) throw const DeviceDenied();
+      final bytes = response.stream.timeout(timeout);
+      if (response.statusCode == 200 &&
+          onDelta != null &&
+          response.headers['content-type']?.startsWith(
+                'application/x-ndjson',
+              ) ==
+              true) {
+        return await decodeChatStream(bytes, onDelta);
+      }
+      final result = jsonDecode(await utf8.decoder.bind(bytes).join()) as Json;
+      if (response.statusCode != 200) {
+        throw Exception(result['error'] ?? '연결에 실패했어요.');
+      }
+      return result;
+    } finally {
+      client.close();
     }
-    return result;
   }
 
   Future<WebSocket> browser() => _socket('/browse');
