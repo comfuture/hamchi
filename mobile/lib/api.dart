@@ -12,7 +12,11 @@ class Api {
     'WORKER',
     defaultValue: 'mori-live-7f3d.comfuture.workers.dev',
   );
-  static const storage = FlutterSecureStorage();
+  static const storage = FlutterSecureStorage(
+    iOptions: IOSOptions(
+      accessibility: KeychainAccessibility.unlocked_this_device,
+    ),
+  );
   final String _secret;
   final SharedPreferences prefs;
   Api._(this._secret, this.prefs);
@@ -29,6 +33,8 @@ class Api {
         (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
       ).join();
       await storage.write(key: 'installation', value: secret);
+      await prefs.remove('chat');
+      await prefs.remove('sites');
       await prefs.setBool('installed', true);
     }
     return Api._(secret, prefs);
