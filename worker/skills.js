@@ -73,7 +73,7 @@ export function rawUrl(source) {
 async function download(url, max = 100000) {
   const res = await fetch(url, {
     headers: { "User-Agent": "Hamchi" },
-    redirect: "error",
+    redirect: "manual",
     signal: AbortSignal.timeout(9000),
   });
   if (!res.ok || Number(res.headers.get("content-length")) > max) {

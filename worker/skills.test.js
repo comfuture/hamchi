@@ -35,7 +35,7 @@ test("external install previews immutable content without running any file", asy
       url,
       "https://raw.githubusercontent.com/org/repo/main/skills/travel-summary/SKILL.md",
     );
-    assert.equal(opts.redirect, "error");
+    assert.equal(opts.redirect, "manual");
     return new Response(document);
   });
   assert.equal(

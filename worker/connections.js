@@ -50,7 +50,7 @@ export async function checkConnection(item) {
   const { endpoint, secret } = item.value;
   if (new URL(endpoint).origin !== item.origin) throw Error("origin");
   const opts = {
-    redirect: "error",
+    redirect: "manual",
     signal: AbortSignal.timeout(10000),
     headers: {
       ...(secret ? { Authorization: "Bearer " + secret } : {}),

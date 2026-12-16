@@ -49,7 +49,7 @@ test("API checks and MCP handshakes are explicit and scoped to the saved endpoin
   assert.equal(requests.length, 2);
   for (const [url, opts] of requests) {
     assert.equal(url, value.endpoint);
-    assert.equal(opts.redirect, "error");
+    assert.equal(opts.redirect, "manual");
     assert.equal(opts.headers.Authorization, "Bearer fixture-token");
   }
   assert.equal(JSON.parse(requests[1][1].body).method, "initialize");
