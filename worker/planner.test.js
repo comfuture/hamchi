@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chat } from "./ai.js";
+import { chat, routePlan } from "./ai.js";
 import { decide } from "./planner.js";
 const model = (content) => ({
   AI: { run: async () => ({ choices: [{ message: { content } }] }) },
@@ -15,7 +15,7 @@ test("explicit background requests take precedence over single-page browsing", a
   assert.equal((await chat({}, { agent: true, messages })).mode, "job");
   assert.equal(
     (
-      await chat(model("기능 안내"), {
+      await chat(model('{"steps":[],"answer":"기능 안내"}'), {
         messages: [{ role: "user", content: "셸이 뭐예요?" }],
         agent: true,
       })
@@ -43,5 +43,39 @@ test("planner validates actions and requires a grounded final response", async (
     (await decide(model('{"tool":"finish","message":"완료"}'), entries, true))
       .message,
     "완료",
+  );
+});
+test("routing is based on the required actions, including dependent steps", () => {
+  const classify = (...types) =>
+    routePlan({ steps: types.map((type) => ({ type, query: "public" })) }).mode;
+  assert.equal(classify("read"), "browser");
+  assert.equal(classify("search"), "search");
+  for (const sequence of [
+    ["read", "shell"],
+    ["search", "read"],
+    ["read", "read"],
+    ["repeat"],
+    ["verify"],
+    ["shell"],
+  ])
+    assert.equal(classify(...sequence), "job");
+});
+test("a collapsed browser step must still account for dependent work", () => {
+  const single = { steps: [{ type: "read", query: "https://example.com" }] };
+  assert.equal(
+    routePlan(single, "사이트를 열고 제목을 알려줘").mode,
+    "browser",
+  );
+  assert.equal(
+    routePlan(single, "페이지에서 값을 읽고 총액을 계산해 줘").mode,
+    "job",
+  );
+  assert.equal(
+    routePlan({ ...single, workload: "dependent" }, "이 자료에 대입해 줘").mode,
+    "job",
+  );
+  assert.equal(
+    routePlan({ steps: [], answer: "4" }, "2 + 2를 계산해 줘").mode,
+    "answer",
   );
 });
