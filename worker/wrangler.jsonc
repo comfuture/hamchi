@@ -1,6 +1,7 @@
 {
   "name":"mori-live-7f3d",
   "main":"src.js",
+  "preview_urls":false,
   "compatibility_date":"2026-12-01",
   "ai":{"binding":"AI"},
   "browser":{"binding":"BROWSER"},

@@ -1,17 +1,23 @@
+import { windowSeconds } from "./device.js";
 import { DurableObject } from "cloudflare:workers";
 const utf = new TextEncoder();
-export async function owner(req) {
-  const match = /^Bearer ([a-f0-9]{64})$/.exec(
-    req.headers.get("Authorization") || "",
-  );
-  if (!match) return null;
-  return Array.from(
-    new Uint8Array(await crypto.subtle.digest("SHA-256", utf.encode(match[1]))),
-    (x) => x.toString(16).padStart(2, "0"),
-  ).join("");
-}
 export class Vault extends DurableObject {
   // The anonymous client never supplies a DO name or a key for another user.
+  async consumeNonce(nonce, timestamp) {
+    // Check the time again inside the transaction so concurrent deliveries,
+    // including requests routed through different edges, can only succeed once.
+    return this.ctx.storage.transaction(async (tx) => {
+      const entries = (await tx.get("used-nonces")) || [];
+      const now = Math.floor(Date.now() / 1000);
+      if (Math.abs(now - timestamp) > windowSeconds) return false;
+      const active = entries.filter(([, expires]) => expires >= now);
+      if (active.length >= 1024 || active.some(([n]) => n === nonce))
+        return false;
+      active.push([nonce, timestamp + windowSeconds]);
+      await tx.put("used-nonces", active);
+      return true;
+    });
+  }
   async key() {
     const root = await crypto.subtle.importKey(
       "raw",

@@ -1,6 +1,6 @@
 import { browse } from "./browser.js";
 import { chat, voice } from "./ai.js";
-import { owner } from "./vault.js";
+import { authenticate } from "./device.js";
 export { Vault } from "./vault.js";
 const reply = (data, status = 200) =>
   Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
@@ -8,17 +8,25 @@ const limits = { "/browse": 35, "/vault": 400, "/chat": 150, "/voice": 8 };
 export default {
   async fetch(req, env, ctx) {
     const path = new URL(req.url).pathname;
-    const id = await owner(req);
-    if (!id) return reply({}, 401);
     if (!Object.hasOwn(limits, path)) return reply({}, 404);
-    const vault = env.VAULT.getByName(id);
+    const socket = path === "/browse";
+    if (
+      socket
+        ? req.method !== "GET" ||
+          req.headers.get("upgrade")?.toLowerCase() !== "websocket"
+        : req.method !== "POST"
+    )
+      return reply({}, 405);
+    if (Number(req.headers.get("content-length")) > 192000)
+      return reply({}, 413);
+    const access = await authenticate(req, env).catch(() => null);
+    if (!access)
+      return reply({ error: "등록된 기기만 사용할 수 있어요." }, 403);
+    const { vault, raw } = access;
     if (!(await env.VAULT.getByName("budget").allow(path, limits[path])))
       return reply({ error: "오늘 사용할 수 있는 횟수를 다 썼어요." }, 429);
     try {
-      if (path === "/browse" && req.headers.get("upgrade") === "websocket")
-        return browse(env, vault, ctx);
-      if (req.method !== "POST") return reply({}, 405);
-      const raw = await req.text();
+      if (socket) return browse(env, vault, ctx);
       if (raw.length > 48000) return reply({}, 413);
       const body = JSON.parse(raw);
       if (path === "/voice") return reply(await voice(env));
