@@ -110,7 +110,7 @@ export default {
           if (kinds.includes(record?.kind)) await vault.remove(body.id);
         } else if (body.op !== "list") return reply({}, 400);
         return reply({
-          items: (await vault.list()).filter((x) => kinds.includes(x.kind)),
+          items: await vault.catalog(),
         });
       }
       if (path === "/vault") {

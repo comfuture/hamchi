@@ -1,3 +1,5 @@
+import { Registry, itemId } from "./registry.js";
+import { kinds } from "./connections.js";
 import { windowSeconds } from "./device.js";
 import { DurableObject } from "cloudflare:workers";
 const utf = new TextEncoder();
@@ -65,6 +67,20 @@ export class Vault extends DurableObject {
       ["encrypt", "decrypt"],
     );
   }
+  get registry() {
+    return (this._registry ??= new Registry(
+      this.env.REGISTRY,
+      this.ctx.id.toString(),
+      this.ctx.storage,
+      () => this.key(),
+    ));
+  }
+  async catalog() {
+    return this.registry.run(async () => {
+      await this.registry.migrate();
+      return this.registry.list();
+    });
+  }
   async save(kind, origin, label, value) {
     const name = label.trim().slice(0, 48);
     if (
@@ -73,13 +89,12 @@ export class Vault extends DurableObject {
       new URL(origin).origin !== origin
     )
       throw Error("origin");
-    const ident = utf.encode(JSON.stringify([kind, origin, name]));
-    const hash = await crypto.subtle.digest("SHA-256", ident);
-    const id =
-      "item:" +
-      Array.from(new Uint8Array(hash), (x) =>
-        x.toString(16).padStart(2, "0"),
-      ).join("");
+    const id = await itemId(kind, origin, name);
+    if (kinds.includes(kind))
+      return this.registry.run(async () => {
+        await this.registry.migrate();
+        return this.registry.upsert(id, { kind, origin, label: name, value });
+      });
     const data = utf.encode(
       JSON.stringify({ origin, kind, label: name, value }),
     );
@@ -94,38 +109,42 @@ export class Vault extends DurableObject {
     return id;
   }
   async read(id) {
-    if (!id?.startsWith("item:")) return null;
-    const row = await this.ctx.storage.get(id);
-    if (!row) return null;
-    const plain = await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: row.iv, additionalData: utf.encode(id) },
-      await this.key(),
-      row.cipher,
-    );
-    return JSON.parse(new TextDecoder().decode(plain));
+    if (typeof id !== "string" || !/^item:[a-f0-9]{64}$/.test(id)) return null;
+    return this.registry.run(async () => {
+      await this.registry.migrate();
+      return this.registry.read(id);
+    });
   }
   async list() {
-    const rows = await this.ctx.storage.list({ prefix: "item:" });
-    return Promise.all(
-      [...rows.keys()].map(async (id) => {
-        const { label, kind, origin, value } = await this.read(id);
-        return {
-          id,
-          label,
-          kind,
-          origin,
-          ...(kind === "login" ? { endpoint: value.endpoint } : {}),
-          ...(kind === "value" && value?.purpose
-            ? { purpose: value.purpose }
-            : {}),
-        };
-      }),
-    );
+    return this.registry.run(async () => {
+      await this.registry.migrate();
+      const rows = await this.ctx.storage.list({ prefix: "item:" });
+      const values = await Promise.all(
+        [...rows.keys()].map(async (id) => {
+          const { label, kind, origin, value } = await this.registry.legacy(id);
+          return {
+            id,
+            label,
+            kind,
+            origin,
+            ...(kind === "value" && value?.purpose
+              ? { purpose: value.purpose }
+              : {}),
+          };
+        }),
+      );
+      return [
+        ...values,
+        ...(await this.registry.list()).filter((r) => r.kind === "login"),
+      ];
+    });
   }
   async remove(id) {
-    if (typeof id === "string" && id.startsWith("item:"))
-      return this.ctx.storage.delete(id);
-    return false;
+    if (typeof id !== "string" || !/^item:[a-f0-9]{64}$/.test(id)) return false;
+    return this.registry.run(async () => {
+      await this.registry.migrate();
+      return this.registry.remove(id);
+    });
   }
   // A separate namespace, with one authenticated ciphertext per log event.
   async taskEvent(id, seq, event, status = "running") {
