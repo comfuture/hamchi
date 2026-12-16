@@ -3,10 +3,36 @@ import { DurableObject } from "cloudflare:workers";
 const utf = new TextEncoder();
 export class Vault extends DurableObject {
   // The anonymous client never supplies a DO name or a key for another user.
-  async consumeNonce(nonce, timestamp) {
+  async playChallenge() {
+    return this.ctx.storage.transaction(async (tx) => {
+      if (await tx.get("play-enrolled")) return { registered: true };
+      const pending = await tx.get("play-challenge");
+      const now = Date.now();
+      if (pending && pending.expires > now + 60000)
+        return { challenge: pending.value };
+      const value = crypto.randomUUID();
+      await tx.put("play-challenge", { value, expires: now + 180000 });
+      return { challenge: value };
+    });
+  }
+  async claimPlayChallenge(value) {
+    return this.ctx.storage.transaction(async (tx) => {
+      const pending = await tx.get("play-challenge");
+      if (!pending || pending.value !== value || pending.expires < Date.now())
+        return false;
+      await tx.delete("play-challenge");
+      return true;
+    });
+  }
+  async registerPlayKey() {
+    await this.ctx.storage.put("play-enrolled", true);
+  }
+
+  async consumeNonce(nonce, timestamp, requirePlay = false) {
     // Check the time again inside the transaction so concurrent deliveries,
     // including requests routed through different edges, can only succeed once.
     return this.ctx.storage.transaction(async (tx) => {
+      if (requirePlay && !(await tx.get("play-enrolled"))) return false;
       const entries = (await tx.get("used-nonces")) || [];
       const now = Math.floor(Date.now() / 1000);
       if (Math.abs(now - timestamp) > windowSeconds) return false;

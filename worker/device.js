@@ -11,7 +11,7 @@ export const windowSeconds = 60;
 export const bodyLimit = (path) =>
   path === "/chat" || path === "/memory" ? 12 * 1024 * 1024 : 192000;
 
-export async function authenticate(request, env) {
+async function proof(request) {
   const { headers, method } = request;
   const url = new URL(request.url);
   const key = headers.get("X-Hamchi-Key");
@@ -31,11 +31,6 @@ export async function authenticate(request, env) {
     Math.abs(Math.floor(Date.now() / 1000) - Number(time)) > windowSeconds
   )
     return null;
-  // Only the operator selects the Vault. Never take an owner ID from the client.
-  const registered = JSON.parse(env.DEVICE_ALLOWLIST || "{}");
-  if (!Object.hasOwn(registered, key)) return null;
-  const owner = registered[key];
-  if (typeof owner !== "string" || !/^[a-f0-9]{64}$/.test(owner)) return null;
   const point = Buffer.from(key, "base64");
   if (point.length !== 65 || point[0] !== 4 || point.toString("base64") !== key)
     return null;
@@ -70,11 +65,41 @@ export async function authenticate(request, env) {
     )
   )
     return null;
-  const vault = env.VAULT.getByName(owner);
-  if (!(await vault.consumeNonce(nonce, Number(time)))) return null;
   return {
-    owner,
-    vault,
+    key,
+    time: Number(time),
+    nonce,
     raw: new TextDecoder("utf-8", { fatal: true }).decode(data),
   };
+}
+
+// Manual registrations keep their existing Vault. For Play, derive the name
+// from the verified public key, never a client-selected user or account ID.
+async function resolve(request, env, enrollment) {
+  const signed = await proof(request);
+  if (!signed) return null;
+  const { key, nonce, time, raw } = signed;
+  const registered = JSON.parse(env.DEVICE_ALLOWLIST || "{}");
+  const manual = Object.hasOwn(registered, key);
+  if (!manual && !env.PLAY_INTEGRITY_SERVICE_ACCOUNT) return null;
+  const owner = manual
+    ? registered[key]
+    : createHash("sha256")
+        .update("hamchi-play-v1\n" + key)
+        .digest("hex");
+  if (typeof owner !== "string" || !/^[a-f0-9]{64}$/.test(owner)) return null;
+  const vault = env.VAULT.getByName(owner);
+  if (!(await vault.consumeNonce(nonce, time, !manual && !enrollment)))
+    return null;
+  return { owner, vault, raw, key, manual };
+}
+
+export function authenticate(request, env) {
+  return resolve(request, env, false);
+}
+
+export function enrollmentProof(request, env) {
+  if (request.method !== "POST" || new URL(request.url).pathname !== "/enroll")
+    return null;
+  return resolve(request, env, true);
 }

@@ -103,3 +103,127 @@ test("only signed chat and memory accept long contexts", async () => {
     );
   assert.equal(await authenticate(a.request("/vault", 0, payload), env), null);
 });
+
+import { accepts, enroll, requestHash } from "./integrity.js";
+
+function playVerdict(hash) {
+  const pkg = "kim.changkyun.hamchi";
+  return {
+    requestDetails: {
+      requestPackageName: pkg,
+      requestHash: hash,
+      timestampMillis: String(Date.now()),
+    },
+    appIntegrity: {
+      appRecognitionVerdict: "PLAY_RECOGNIZED",
+      packageName: pkg,
+      versionCode: "2",
+      certificateSha256Digest: [
+        Buffer.from(
+          "e2189069309e679f47367320aeb2bef4486af3501f988eec6aba57f74d771e4b",
+          "hex",
+        ).toString("base64url"),
+      ],
+    },
+    accountDetails: { appLicensingVerdict: "LICENSED" },
+    deviceIntegrity: { deviceRecognitionVerdict: ["MEETS_DEVICE_INTEGRITY"] },
+  };
+}
+
+test("require fresh Play package, signing certificate, license, device and bound request", () => {
+  assert.equal(
+    requestHash("demo.example", "public-key", "nonce"),
+    "SMqGCP039nXqys1mU5gKNWhgkq4YT5cJXKT_QvEu3so",
+  );
+  const valid = playVerdict("bound");
+  assert.equal(accepts(valid, "bound"), true);
+  assert.equal(accepts(valid, "another key"), false);
+  assert.equal(accepts(valid, "bound", Date.now() + 130000), false);
+  assert.equal(
+    accepts({ ...valid, testingDetails: { isTestingResponse: true } }, "bound"),
+    false,
+  );
+  for (const [section, field, value] of [
+    ["requestDetails", "requestPackageName", "wrong"],
+    ["requestDetails", "timestampMillis", "invalid"],
+    ["appIntegrity", "packageName", "other"],
+    ["appIntegrity", "versionCode", "1"],
+    ["appIntegrity", "certificateSha256Digest", ["invalid"]],
+    ["appIntegrity", "appRecognitionVerdict", "UNRECOGNIZED_VERSION"],
+    ["accountDetails", "appLicensingVerdict", "UNLICENSED"],
+    ["deviceIntegrity", "deviceRecognitionVerdict", ["MEETS_BASIC_INTEGRITY"]],
+  ]) {
+    const copy = structuredClone(valid);
+    copy[section][field] = value;
+    assert.equal(accepts(copy, "bound"), false, field);
+  }
+});
+
+test("only enroll a signed installation once, never choose a Vault or share a challenge", async () => {
+  const states = new Map();
+  const env = {
+    PLAY_INTEGRITY_SERVICE_ACCOUNT: "{}",
+    VAULT: {
+      getByName(id) {
+        if (!states.has(id)) {
+          const seen = new Set();
+          let allowed = false,
+            challenge;
+          states.set(id, {
+            consumeNonce(n, t, requiresPlay) {
+              if ((requiresPlay && !allowed) || seen.has(n)) return false;
+              seen.add(n);
+              return true;
+            },
+            playChallenge() {
+              if (allowed) return { registered: true };
+              return { challenge: (challenge ??= crypto.randomUUID()) };
+            },
+            claimPlayChallenge(c) {
+              if (!challenge || challenge !== c) return false;
+              challenge = null;
+              return true;
+            },
+            registerPlayKey() {
+              allowed = true;
+            },
+          });
+        }
+        return states.get(id);
+      },
+    },
+  };
+  const a = device(),
+    b = device();
+  const send = (d, body) => d.request("/enroll", 0, JSON.stringify(body));
+  const pending = async (d) => enroll(send(d, { op: "challenge" }), env);
+  const confirm = (d, challenge) =>
+    send(d, {
+      op: "register",
+      challenge,
+      token: "x".repeat(100),
+      owner: "a".repeat(64),
+    });
+  const { challenge } = await pending(a);
+  assert.equal(await authenticate(a.request(), env), null);
+  const verdict = () =>
+    playVerdict(requestHash("demo.example", a.key, challenge));
+  assert.equal(await enroll(confirm(b, challenge), env, verdict), null);
+  const other = await pending(b);
+  assert.equal(await enroll(confirm(b, other.challenge), env, verdict), null);
+  assert.equal(await authenticate(b.request("/browse"), env), null);
+  const request = confirm(a, challenge);
+  const replay = request.clone();
+  assert.deepEqual(await enroll(request, env, verdict), { registered: true });
+  assert.equal(await enroll(replay, env, verdict), null);
+  assert.equal(await enroll(confirm(a, challenge), env, verdict), null);
+  assert.deepEqual(await pending(a), { registered: true });
+  const first = await authenticate(a.request("/browse"), env);
+  assert.notEqual(first.owner, "a".repeat(64));
+  assert.equal(first.owner, (await authenticate(a.request(), env)).owner);
+  const { challenge: c } = await pending(b);
+  await enroll(confirm(b, c), env, () =>
+    playVerdict(requestHash("demo.example", b.key, c)),
+  );
+  assert.notEqual(first.owner, (await authenticate(b.request(), env)).owner);
+});

@@ -1,40 +1,4 @@
-import { sign } from "node:crypto";
-import { Buffer } from "node:buffer";
-
-const tokenUrl = "https://oauth2.googleapis.com/token";
-const encoded = (data) =>
-  Buffer.from(JSON.stringify(data)).toString("base64url");
-
-async function bearer(credentials, request) {
-  const now = Math.floor(Date.now() / 1000);
-  const header = encoded({ alg: "RS256", typ: "JWT" });
-  const claims = encoded({
-    iss: credentials.client_email,
-    aud: tokenUrl,
-    scope: "https://www.googleapis.com/auth/firebase.messaging",
-    iat: now,
-    exp: now + 600,
-  });
-  const payload = header + "." + claims;
-  const signature = sign(
-    "sha256",
-    Buffer.from(payload),
-    credentials.private_key,
-  );
-  const response = await request(tokenUrl, {
-    method: "POST",
-    redirect: "error",
-    signal: AbortSignal.timeout(8000),
-    body: new URLSearchParams({
-      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
-      assertion: payload + "." + signature.toString("base64url"),
-    }),
-  });
-  if (!response.ok) throw Error("FCM authorization failed");
-  const token = (await response.json()).access_token;
-  if (!token) throw Error("Missing access token");
-  return token;
-}
+import { googleBearer } from "./google-auth.js";
 
 export async function registerDevice(env, vault, body) {
   if (body.fid === "") {
@@ -55,7 +19,11 @@ export async function sendCompletion(env, vault, id, status, request = fetch) {
   const saved = await vault.messagingId();
   if (!saved) return false;
   const credentials = JSON.parse(env.FCM_SERVICE_ACCOUNT);
-  const token = await bearer(credentials, request);
+  const token = await googleBearer(
+    credentials,
+    "https://www.googleapis.com/auth/firebase.messaging",
+    request,
+  );
   const url =
     "https://fcm.googleapis.com/v1/projects/" +
     encodeURIComponent(credentials.project_id) +

@@ -1,3 +1,4 @@
+import { enroll } from "./integrity.js";
 import { registerDevice } from "./fcm.js";
 import { connection, checkConnection, kinds } from "./connections.js";
 import { browse } from "./browser.js";
@@ -23,6 +24,21 @@ const limits = {
 export default {
   async fetch(req, env, ctx) {
     const path = new URL(req.url).pathname;
+    if (path === "/enroll") {
+      if (req.method !== "POST") return reply({}, 405);
+      if (Number(req.headers.get("content-length")) > 24000)
+        return reply({}, 413);
+      const { success } = await env.ENROLL_LIMIT.limit({
+        key: req.headers.get("CF-Connecting-IP") || "unknown",
+      });
+      if (!success) return reply({}, 429);
+      try {
+        const result = await enroll(req, env);
+        return result ? reply(result) : reply({}, 403);
+      } catch {
+        return reply({}, 503);
+      }
+    }
     if (!Object.hasOwn(limits, path)) return reply({}, 404);
     const socket = path === "/browse" || path === "/shell";
     if (
