@@ -318,7 +318,13 @@ class _ChatState extends State<Chat> {
       (
         CupertinoIcons.settings,
         '설정',
-        () => push(SettingsPage(api.memory, CallArchive(api.prefs, api.owner))),
+        () => push(
+          SettingsPage(
+            api.memory,
+            CallArchive(api.prefs, api.owner),
+            notifications: notifications,
+          ),
+        ),
       ),
     ])
       ListTile(

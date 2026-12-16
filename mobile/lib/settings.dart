@@ -3,9 +3,16 @@ import 'package:flutter/material.dart';
 import 'agent_memory.dart';
 import 'call_history.dart';
 import 'style.dart';
+import 'task_notifications.dart';
 
 class SettingsPage extends StatelessWidget {
-  const SettingsPage(this.memory, this.archive, {super.key});
+  const SettingsPage(
+    this.memory,
+    this.archive, {
+    this.notifications,
+    super.key,
+  });
+  final TaskNotifications? notifications;
   final AgentMemory memory;
   final CallArchive archive;
   @override
@@ -99,6 +106,34 @@ class SettingsPage extends StatelessWidget {
                     () => open(EditPreference(memory, summary: true)),
                   ),
                 ]),
+                if (notifications case final notices?)
+                  group('알림', [
+                    ListenableBuilder(
+                      listenable: notices,
+                      builder: (_, _) => SwitchListTile.adaptive(
+                        contentPadding: const EdgeInsets.fromLTRB(17, 6, 12, 6),
+                        secondary: const Icon(
+                          Icons.notifications_none_rounded,
+                          color: lilac,
+                        ),
+                        title: const Text('작업 알림', style: bold),
+                        subtitle: Text(
+                          notices.error ??
+                              (notices.busy
+                                  ? '알림 설정을 확인하고 있어요.'
+                                  : '백그라운드 작업의 완료와 실패를 알려 드려요.'),
+                          style: const TextStyle(
+                            color: muted,
+                            height: 1.4,
+                            fontSize: 13,
+                          ),
+                        ),
+                        activeThumbColor: lilac,
+                        value: notices.enabled,
+                        onChanged: notices.busy ? null : notices.setEnabled,
+                      ),
+                    ),
+                  ]),
                 group('전화', [
                   row(
                     CupertinoIcons.waveform,

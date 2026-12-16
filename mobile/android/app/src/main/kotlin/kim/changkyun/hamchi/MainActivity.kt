@@ -3,7 +3,9 @@ package kim.changkyun.hamchi
 import android.app.NotificationManager
 import android.app.NotificationChannel
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import com.google.android.play.core.integrity.IntegrityManagerFactory
 import com.google.android.play.core.integrity.StandardIntegrityManager.PrepareIntegrityTokenRequest
 import com.google.android.play.core.integrity.StandardIntegrityManager.StandardIntegrityTokenRequest
@@ -38,6 +40,21 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         taskFrom(intent)?.let { notifications?.invokeMethod("open", it) }
+    }
+
+    private fun openNotificationSettings(): Boolean {
+        val details = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+        if (Build.VERSION.SDK_INT >= 26) {
+            val manager = getSystemService(NotificationManager::class.java)
+            val blockedChannel = manager.areNotificationsEnabled() &&
+                manager.getNotificationChannel("tasks")?.importance == NotificationManager.IMPORTANCE_NONE
+            val screen = if (blockedChannel) Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS
+                else Settings.ACTION_APP_NOTIFICATION_SETTINGS
+            val settings = Intent(screen).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            if (blockedChannel) settings.putExtra(Settings.EXTRA_CHANNEL_ID, "tasks")
+            if (runCatching { startActivity(settings) }.isSuccess) return true
+        }
+        return runCatching { startActivity(details) }.isSuccess
     }
 
     private fun registration(result: MethodChannel.Result, prompt: Boolean) {
@@ -141,6 +158,7 @@ class MainActivity : FlutterActivity() {
         notifications?.setMethodCallHandler { call, result ->
             when (call.method) {
                 "initial" -> result.success(taskFrom(intent))
+                "settings" -> result.success(openNotificationSettings())
                 "fid" -> registration(result, call.arguments == true)
                 else -> result.notImplemented()
             }
