@@ -67,9 +67,16 @@ export default {
     if (!access)
       return reply({ error: "등록된 기기만 사용할 수 있어요." }, 403);
     const { vault, raw } = access;
-    if (!(await env.VAULT.getByName("budget").allow(path, limits[path])))
-      return reply({ error: "오늘 사용할 수 있는 횟수를 다 썼어요." }, 429);
     try {
+      // Typing in one installation must not consume the shared write/check budget.
+      const connect = path === "/connections" ? JSON.parse(raw) : null;
+      const permitted =
+        connect?.op === "suggest"
+          ? await vault.allow("connection_suggestions", limits[path])
+          : await env.VAULT.getByName("budget").allow(path, limits[path]);
+      if (!permitted)
+        return reply({ error: "오늘 사용할 수 있는 횟수를 다 썼어요." }, 429);
+
       if (path === "/shell")
         return env.SHELLS.getByName(access.owner).fetch(
           "https://shell.internal/",
@@ -83,7 +90,7 @@ export default {
         raw.length > 48000
       )
         return reply({}, 413);
-      const body = JSON.parse(raw);
+      const body = connect ?? JSON.parse(raw);
       if (path === "/messaging")
         return reply(await registerDevice(env, vault, body));
       if (path === "/voice") {
