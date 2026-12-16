@@ -46,7 +46,13 @@ class _VoiceViewState extends State<VoiceView> {
     super.initState();
     call.start().catchError((e) {
       call.close();
-      update(e is DeviceDenied ? '등록되지 않은 기기예요' : '마이크 권한과 연결을 확인해 주세요.');
+      update(
+        e is DailyLimit
+            ? '오늘의 통화 횟수를 다 썼어요.'
+            : e is DeviceDenied
+            ? '등록되지 않은 기기예요'
+            : '마이크 권한과 연결을 확인해 주세요.',
+      );
     });
   }
 

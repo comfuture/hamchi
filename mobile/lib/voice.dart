@@ -77,7 +77,10 @@ class Call {
     final offer = await peer.createOffer();
     await peer.setLocalDescription(offer);
     if (closed) return;
-    final key = await api.post('/voice', {});
+    final key = await api.post('/voice', {
+      'voice': api.memory.voice,
+      'instructions': api.memory.instructions,
+    });
     if (closed) return;
     final r = await http
         .post(

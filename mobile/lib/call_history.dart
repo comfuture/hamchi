@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'api.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'style.dart';
 
 String callDuration(int seconds) =>
@@ -68,7 +69,7 @@ class CallSession {
 class CallRow extends StatelessWidget {
   const CallRow(this.entry, {super.key});
   final Json entry;
-  Future<void> open(BuildContext context) async {
+  static Future<void> open(BuildContext context, Json entry) async {
     try {
       final raw = await Api.storage.read(key: entry['call']);
       if (raw == null) throw StateError('Missing call');
@@ -92,7 +93,7 @@ class CallRow extends StatelessWidget {
       borderRadius: BorderRadius.circular(26),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: () => open(context),
+        onTap: () => open(context, entry),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(10, 9, 15, 9),
           child: Row(
@@ -161,4 +162,62 @@ class CallDetails extends StatelessWidget {
       ),
     );
   }
+}
+
+class CallArchive {
+  CallArchive(this.prefs, String owner) : key = 'call_history.v1.$owner';
+  final SharedPreferences prefs;
+  final String key;
+  List<Json> get entries =>
+      (jsonDecode(prefs.getString(key) ?? '[]') as List).cast<Json>();
+
+  Future<void> save(CallSession session) async {
+    await Api.storage.write(key: session.key, value: jsonEncode(session.turns));
+    final rows = [session.summary, ...entries];
+    if (!await prefs.setString(key, jsonEncode(rows))) {
+      throw StateError('write');
+    }
+  }
+}
+
+class CallList extends StatelessWidget {
+  const CallList(this.entries, {super.key});
+  final List<Json> entries;
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('통화기록')),
+    body: entries.isEmpty
+        ? const Center(
+            child: Text('아직 통화기록이 없어요.', style: TextStyle(color: muted)),
+          )
+        : ListView.separated(
+            padding: const EdgeInsets.all(16),
+            itemCount: entries.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 8),
+            itemBuilder: (context, index) {
+              final item = entries[index];
+              final date = DateTime.fromMillisecondsSinceEpoch(item['time']);
+              return ListTile(
+                tileColor: surface,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                leading: const Icon(
+                  CupertinoIcons.phone_fill,
+                  color: Color(0xff88e3bc),
+                ),
+                title: Text(
+                  '${date.year}. ${date.month}. ${date.day}.  ${TimeOfDay.fromDateTime(date).format(context)}',
+                  style: bold,
+                ),
+                subtitle: Text(
+                  '${callDuration(item['seconds'])}  ·  대화 ${item['count']}개',
+                  style: const TextStyle(color: muted),
+                ),
+                trailing: const Icon(CupertinoIcons.chevron_right, size: 16),
+                onTap: () => CallRow.open(context, item),
+              );
+            },
+          ),
+  );
 }

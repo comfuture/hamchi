@@ -11,6 +11,7 @@ import 'discover.dart';
 import 'connections.dart';
 import 'call_screen.dart';
 import 'call_history.dart';
+import 'settings.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -68,6 +69,7 @@ class _ChatState extends State<Chat> {
     if (history != null) {
       messages.addAll((jsonDecode(history) as List).cast<Json>());
     }
+    api.memory.schedule(messages);
   }
 
   @override
@@ -90,12 +92,20 @@ class _ChatState extends State<Chat> {
     });
   }
 
-  void add(bool user, String text, {List? sources}) {
+  void add(
+    bool user,
+    String text, {
+    List? sources,
+    int? turn,
+    bool external = false,
+  }) {
     if (!mounted || text.trim().isEmpty) return;
     append({
       'role': user ? 'user' : 'assistant',
       'content': text,
       'sources': ?sources,
+      'turn': ?turn,
+      if (external) 'external': true,
       'time': DateTime.now().millisecondsSinceEpoch,
     });
   }
@@ -106,10 +116,7 @@ class _ChatState extends State<Chat> {
     session.finish();
     if (!session.connected || !mounted) return;
     try {
-      await Api.storage.write(
-        key: session.key,
-        value: jsonEncode(session.turns),
-      );
+      await CallArchive(api.prefs, api.owner).save(session);
       if (mounted) append(session.summary);
     } catch (_) {
       if (mounted) toast(context, '통화 기록을 저장하지 못했어요.');
@@ -117,17 +124,14 @@ class _ChatState extends State<Chat> {
   }
 
   void append(Json entry) {
-    setState(() => messages.add(entry));
-    api.prefs.setString(
-      'chat',
-      jsonEncode(
-        messages.skip(messages.length > 80 ? messages.length - 80 : 0).toList(),
-      ),
-    );
-    if (messages.length > 80) {
-      final expired = messages[messages.length - 81]['call'];
-      if (expired != null) unawaited(Api.storage.delete(key: expired));
-    }
+    setState(() {
+      messages.add(entry);
+      if (messages.length > 80) {
+        messages.removeAt(0);
+        if (browserMessage >= 0) browserMessage--;
+      }
+    });
+    api.prefs.setString('chat', jsonEncode(messages));
     bottom();
   }
 
@@ -137,17 +141,10 @@ class _ChatState extends State<Chat> {
     FocusScope.of(context).unfocus();
     busy = true;
     HapticFeedback.lightImpact();
-    add(true, text.trim());
+    final turn = DateTime.now().millisecondsSinceEpoch;
+    add(true, text.trim(), turn: turn);
     try {
-      final body = {
-        'messages': messages.reversed
-            .where((m) => m['call'] == null)
-            .take(10)
-            .toList()
-            .reversed
-            .map((m) => {'role': m['role'], 'content': m['content']})
-            .toList(),
-      };
+      final body = api.memory.request(messages);
       var res = await api.post('/chat', body);
       if (!mounted) return;
       if (res['task'] != null) {
@@ -171,7 +168,14 @@ class _ChatState extends State<Chat> {
         }
         res = await api.post('/chat', {...body, 'observation': obs});
       }
-      add(false, res['text'], sources: res['sources']);
+      add(
+        false,
+        res['text'],
+        sources: res['sources'],
+        turn: res['mode'] == 'error' ? null : turn,
+        external: res['mode'] != 'answer',
+      );
+      api.memory.schedule(messages);
     } on DeviceDenied {
       add(false, '등록된 기기만 사용할 수 있어요. 햄치 프로필에서 기기 공개키를 복사해 등록해 주세요.');
     } catch (_) {
@@ -259,6 +263,11 @@ class _ChatState extends State<Chat> {
       (CupertinoIcons.globe, '클라우드 브라우저', () => push(BrowserView(api))),
       (CupertinoIcons.link, '커넥터', () => openConnections()),
       (CupertinoIcons.lock, 'Cloud Vault', () => push(VaultView(api))),
+      (
+        CupertinoIcons.settings,
+        '설정',
+        () => push(SettingsPage(api.memory, CallArchive(api.prefs, api.owner))),
+      ),
     ])
       ListTile(
         leading: Icon(row.$1),
@@ -511,72 +520,71 @@ class _ChatState extends State<Chat> {
                           ),
                         ],
                         if (messages.isEmpty) Arrive(starters()),
-                        for (final (i, m) in messages.indexed)
-                          if (i >= messages.length - 80) ...[
-                            if (i == 0 ||
-                                m['time'] - messages[i - 1]['time'] > 1800000)
-                              Padding(
-                                padding: const EdgeInsets.only(top: 16),
-                                child: Center(
-                                  child: Text(
-                                    TimeOfDay.fromDateTime(
-                                      DateTime.fromMillisecondsSinceEpoch(
-                                        m['time'],
-                                      ),
-                                    ).format(context),
-                                    style: const TextStyle(
-                                      color: muted,
-                                      fontSize: 12,
+                        for (final (i, m) in messages.indexed) ...[
+                          if (i == 0 ||
+                              m['time'] - messages[i - 1]['time'] > 1800000)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 16),
+                              child: Center(
+                                child: Text(
+                                  TimeOfDay.fromDateTime(
+                                    DateTime.fromMillisecondsSinceEpoch(
+                                      m['time'],
                                     ),
+                                  ).format(context),
+                                  style: const TextStyle(
+                                    color: muted,
+                                    fontSize: 12,
                                   ),
                                 ),
                               ),
-                            Arrive(
-                              m['call'] != null
-                                  ? CallRow(m)
-                                  : message(
-                                      context,
-                                      m['content'],
-                                      m['role'] == 'user',
-                                    ),
-                              key: ValueKey(i),
                             ),
-                            if (m['sources'] != null)
-                              Padding(
-                                padding: const EdgeInsets.only(top: 9),
-                                child: Wrap(
-                                  spacing: 6,
-                                  runSpacing: 6,
-                                  children: [
-                                    for (final cite in m['sources'])
-                                      ActionChip(
-                                        avatar: const Icon(
-                                          Icons.link,
-                                          size: 16,
-                                          color: lilac,
-                                        ),
-                                        tooltip: cite['title'],
-                                        label: Text(
-                                          Uri.parse(cite['url']).host,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                        onPressed: () => push(
-                                          BrowserView(
-                                            api,
-                                            initialUrl: cite['url'],
-                                          ),
+                          Arrive(
+                            m['call'] != null
+                                ? CallRow(m)
+                                : message(
+                                    context,
+                                    m['content'],
+                                    m['role'] == 'user',
+                                  ),
+                            key: ValueKey(i),
+                          ),
+                          if (m['sources'] != null)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 9),
+                              child: Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: [
+                                  for (final cite in m['sources'])
+                                    ActionChip(
+                                      avatar: const Icon(
+                                        Icons.link,
+                                        size: 16,
+                                        color: lilac,
+                                      ),
+                                      tooltip: cite['title'],
+                                      label: Text(
+                                        Uri.parse(cite['url']).host,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      onPressed: () => push(
+                                        BrowserView(
+                                          api,
+                                          initialUrl: cite['url'],
                                         ),
                                       ),
-                                  ],
-                                ),
+                                    ),
+                                ],
                               ),
-                            if (i == browserMessage && remote != null)
-                              Arrive(
-                                BrowserActivity(remote!),
-                                key: ObjectKey(remote),
-                              ),
-                          ],
+                            ),
+                          if (i == browserMessage && remote != null)
+                            Arrive(
+                              BrowserActivity(remote!),
+                              key: ObjectKey(remote),
+                            ),
+                        ],
                         if (busy)
                           Arrive(
                             message(context, '', false, child: const Dots()),

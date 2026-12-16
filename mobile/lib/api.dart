@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'signing.dart';
+import 'agent_memory.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -22,7 +23,13 @@ class Api {
   );
   final DeviceSigner signer;
   final SharedPreferences prefs;
-  Api._(this.signer, this.prefs);
+  final String owner;
+  late final memory = AgentMemory(
+    prefs,
+    owner,
+    (body) => post('/memory', body),
+  );
+  Api._(this.signer, this.prefs, this.owner);
   static Future<Api> init() async {
     final prefs = await SharedPreferences.getInstance();
     // A reinstall can leave Keychain data behind. Create a new user when the sandbox is fresh.
@@ -47,12 +54,20 @@ class Api {
       await prefs.setString('devicePublicKey', signer.publicKey);
       await prefs.setString('previousOwner', owner);
     }
-    return Api._(signer, prefs);
+    return Api._(signer, prefs, owner);
   }
 
   Future<Json> post(String path, Json body) async {
     final uri = Uri.https(host, path);
-    final data = utf8.encode(jsonEncode(body));
+    var data = utf8.encode(jsonEncode(body));
+    // Stay within the Worker body limit even with Korean text and page data.
+    if (path == '/chat' && data.length > 48000) {
+      final recent = List.of(body['messages']);
+      while (recent.length > 1 && data.length > 48000) {
+        recent.removeAt(0);
+        data = utf8.encode(jsonEncode({...body, 'messages': recent}));
+      }
+    }
     final headers = await signer.headers('POST', uri, data);
     final response = await http
         .post(
@@ -61,6 +76,7 @@ class Api {
           body: data,
         )
         .timeout(const Duration(seconds: 60));
+    if (response.statusCode == 429) throw const DailyLimit();
     if (response.statusCode == 403) throw const DeviceDenied();
     final result = jsonDecode(utf8.decode(response.bodyBytes)) as Json;
     if (response.statusCode != 200) {
@@ -80,4 +96,8 @@ class Api {
 
 class DeviceDenied implements Exception {
   const DeviceDenied();
+}
+
+class DailyLimit implements Exception {
+  const DailyLimit();
 }
