@@ -13,6 +13,7 @@ class Call {
   MediaStream? stream;
   RTCDataChannel? channel;
   bool closed = false;
+  bool _muted = false;
   Timer? timer;
   Future<void> start() async {
     final input = await navigator.mediaDevices.getUserMedia({
@@ -27,6 +28,7 @@ class Call {
       return;
     }
     stream = input;
+    mute(_muted);
     final peer = await createPeerConnection({});
     if (closed) {
       await peer.close();
@@ -69,8 +71,8 @@ class Call {
       if (!closed &&
           (s == RTCPeerConnectionState.RTCPeerConnectionStateFailed ||
               s == RTCPeerConnectionState.RTCPeerConnectionStateDisconnected)) {
-        status('연결이 끊어졌어요');
         close();
+        status('연결이 끊어졌어요');
       }
     };
     final offer = await peer.createOffer();
@@ -91,16 +93,19 @@ class Call {
     if (closed) return;
     if (r.statusCode != 201 && r.statusCode != 200) throw Exception('Realtime');
     await peer.setRemoteDescription(RTCSessionDescription(r.body, 'answer'));
-    await Helper.setSpeakerphoneOn(true);
+    if (closed) return;
+    await Helper.setSpeakerphoneOn(false);
+    if (closed) return;
     timer = Timer(const Duration(minutes: 5), () {
       if (!closed) {
-        status('통화가 끝났어요');
         close();
+        status('통화가 끝났어요');
       }
     });
   }
 
   void mute(bool muted) {
+    _muted = muted;
     for (final t in stream?.getAudioTracks() ?? <MediaStreamTrack>[]) {
       t.enabled = !muted;
     }

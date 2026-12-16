@@ -13,8 +13,31 @@ import java.security.Signature
 import java.security.spec.ECGenParameterSpec
 
 class MainActivity : FlutterActivity() {
+    private var permissionCallback: MethodChannel.Result? = null
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, results)
+        if (requestCode == 423) {
+            permissionCallback?.success(results.firstOrNull() == 0)
+            permissionCallback = null
+        }
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hamchi/audio")
+            .setMethodCallHandler { call, result ->
+                val permission = android.Manifest.permission.BLUETOOTH_CONNECT
+                when {
+                    call.method != "bluetooth" -> result.notImplemented()
+                    android.os.Build.VERSION.SDK_INT < 31 || checkSelfPermission(permission) == 0 -> result.success(true)
+                    permissionCallback != null -> result.success(false)
+                    else -> {
+                        permissionCallback = result
+                        requestPermissions(arrayOf(permission), 423)
+                    }
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hamchi/signing")
             .setMethodCallHandler { call, result ->
                 try {

@@ -8,7 +8,7 @@ import 'style.dart';
 import 'api.dart';
 import 'browser.dart';
 import 'discover.dart';
-import 'voice.dart';
+import 'call_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -572,88 +572,6 @@ class _ChatState extends State<Chat> {
           ),
           composer(),
         ],
-      ),
-    ),
-  );
-}
-
-class VoiceView extends StatefulWidget {
-  const VoiceView(this.api, this.onText, {super.key});
-  final Api api;
-  final void Function(bool, String) onText;
-  @override
-  State<VoiceView> createState() => _VoiceViewState();
-}
-
-class _VoiceViewState extends State<VoiceView> {
-  String status = '연결 중…';
-  bool mutedMic = false;
-  late final Call call = Call(widget.api, (s) {
-    if (mounted) setState(() => status = s);
-  }, widget.onText);
-  @override
-  void initState() {
-    super.initState();
-    call.start().catchError((e) {
-      call.close();
-      if (mounted) setState(() => status = '마이크 권한과 네트워크를 확인해 주세요.');
-    });
-  }
-
-  @override
-  void dispose() {
-    call.close();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    body: SafeArea(
-      child: Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Spacer(),
-            const Ham(size: 140),
-            const SizedBox(height: 25),
-            const Text(
-              '햄치',
-              style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              mutedMic ? '마이크 꺼짐' : status,
-              style: const TextStyle(color: lilac),
-            ),
-            const Spacer(),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Round(
-                  mutedMic ? Icons.mic_off : Icons.mic,
-                  () {
-                    setState(() => mutedMic = !mutedMic);
-                    call.mute(mutedMic);
-                  },
-                  '마이크',
-                  size: 60,
-                ),
-                const SizedBox(width: 26),
-                Round(
-                  Icons.call_end,
-                  () {
-                    call.close();
-                    Navigator.pop(context);
-                  },
-                  '종료',
-                  size: 60,
-                  fill: Colors.redAccent,
-                ),
-              ],
-            ),
-            const SizedBox(height: 55),
-          ],
-        ),
       ),
     ),
   );
