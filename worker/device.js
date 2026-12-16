@@ -8,6 +8,9 @@ const spki = Buffer.from(
 );
 export const windowSeconds = 60;
 
+export const bodyLimit = (path) =>
+  path === "/chat" || path === "/memory" ? 12 * 1024 * 1024 : 192000;
+
 export async function authenticate(request, env) {
   const { headers, method } = request;
   const url = new URL(request.url);
@@ -37,7 +40,10 @@ export async function authenticate(request, env) {
   if (point.length !== 65 || point[0] !== 4 || point.toString("base64") !== key)
     return null;
   const data = new Uint8Array(await request.arrayBuffer());
-  if (data.length > 192000 || (method === "GET" && data.length !== 0))
+  if (
+    data.length > bodyLimit(url.pathname) ||
+    (method === "GET" && data.length !== 0)
+  )
     return null;
   const hash = createHash("sha256").update(data).digest("hex");
   const message = [

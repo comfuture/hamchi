@@ -15,11 +15,11 @@ function device() {
     .export({ type: "spki", format: "der" })
     .subarray(-65)
     .toString("base64");
-  function request(path = "/vault", age = 0) {
+  function request(path = "/vault", age = 0, payload) {
     const timestamp = Math.floor(Date.now() / 1000) - age,
       nonce = randomBytes(18).toString("base64url");
     const method = path === "/browse" ? "GET" : "POST";
-    const body = method === "GET" ? undefined : '{"op":"list"}';
+    const body = method === "GET" ? undefined : (payload ?? '{"op":"list"}');
     const hash = createHash("sha256")
       .update(body || "")
       .digest("hex");
@@ -88,4 +88,18 @@ test("signed requests bind authorized devices to distinct Vault namespaces", asy
   assert.equal(await auth(replay), null);
   assert.equal((await auth(b.request("/browse"))).vault.id, "b".repeat(64));
   assert.equal(await authenticate(a.request(), {}), null);
+});
+test("only signed chat and memory accept long contexts", async () => {
+  const a = device();
+  const env = {
+    DEVICE_ALLOWLIST: JSON.stringify({ [a.key]: "a".repeat(64) }),
+    VAULT: { getByName: () => ({ consumeNonce: () => true }) },
+  };
+  const payload = JSON.stringify({ text: "가".repeat(258000) });
+  for (const path of ["/chat", "/memory"])
+    assert.equal(
+      (await authenticate(a.request(path, 0, payload), env)).raw,
+      payload,
+    );
+  assert.equal(await authenticate(a.request("/vault", 0, payload), env), null);
 });

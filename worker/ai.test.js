@@ -157,3 +157,46 @@ test("memory is data, extraction is bounded and tools are absent", async () => {
   assert.equal(messages.find((m) => m.content.includes("서울숲")).role, "user");
   assert.equal(messages.at(-1).content, "어디였지?");
 });
+test("report the current model window and preserve long exchanges through compaction", async () => {
+  const messages = Array.from({ length: 100 }, (_, i) => ({
+    role: i % 2 ? "assistant" : "user",
+    content: i + "시작" + "가".repeat(3000) + "끝",
+  }));
+  const calls = [];
+  const env = {
+    AI: {
+      run: async (_, req) => {
+        calls.push(req.messages);
+        return {
+          usage: { total_tokens: 258000 },
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  steps: [],
+                  answer: "완료",
+                  summary: "결정",
+                  threads: [],
+                }),
+              },
+            },
+          ],
+        };
+      },
+    },
+  };
+  for (const extra of [{ agent: true }, { observation: "test" }]) {
+    const reply = await chat(env, { messages, ...extra });
+    assert.equal(reply.contextTokens, 258000);
+    assert.deepEqual(calls.at(-1).slice(1, 101), messages);
+  }
+  const exchanges = messages.map((m) => ({
+    user: m.content,
+    answer: m.content,
+  }));
+  await extractMemory(env, { exchanges });
+  assert.deepEqual(
+    JSON.parse(calls.at(-1).at(-1).content).exchanges,
+    exchanges,
+  );
+});

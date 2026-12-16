@@ -2,7 +2,7 @@ import { managePush, webApp } from "./webpush.js";
 import { connection, checkConnection, kinds } from "./connections.js";
 import { browse } from "./browser.js";
 import { chat, voice, extractMemory } from "./ai.js";
-import { authenticate } from "./device.js";
+import { authenticate, bodyLimit } from "./device.js";
 import { jobRequest, startJob } from "./jobs.js";
 export { AgentJob } from "./jobs.js";
 export { InstantShell } from "./shell.js";
@@ -33,7 +33,7 @@ export default {
         : req.method !== "POST"
     )
       return reply({}, 405);
-    if (Number(req.headers.get("content-length")) > 192000)
+    if (Number(req.headers.get("content-length")) > bodyLimit(path))
       return reply({}, 413);
     const access = await authenticate(req, env).catch(() => null);
     if (!access)
@@ -48,7 +48,8 @@ export default {
           { headers: { Upgrade: "websocket" } },
         );
       if (socket) return browse(env, vault, ctx);
-      if (raw.length > 48000) return reply({}, 413);
+      if (path !== "/chat" && path !== "/memory" && raw.length > 48000)
+        return reply({}, 413);
       const body = JSON.parse(raw);
       if (path === "/notifications")
         return reply(await managePush(env, access, body));
