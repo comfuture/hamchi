@@ -10,6 +10,7 @@ import 'browser.dart';
 import 'discover.dart';
 import 'connections.dart';
 import 'call_screen.dart';
+import 'call_history.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -91,20 +92,42 @@ class _ChatState extends State<Chat> {
 
   void add(bool user, String text, {List? sources}) {
     if (!mounted || text.trim().isEmpty) return;
-    setState(
-      () => messages.add({
-        'role': user ? 'user' : 'assistant',
-        'content': text,
-        'sources': ?sources,
-        'time': DateTime.now().millisecondsSinceEpoch,
-      }),
-    );
+    append({
+      'role': user ? 'user' : 'assistant',
+      'content': text,
+      'sources': ?sources,
+      'time': DateTime.now().millisecondsSinceEpoch,
+    });
+  }
+
+  Future<void> openCall() async {
+    final session = CallSession();
+    await push(VoiceView(api, session));
+    session.finish();
+    if (!session.connected || !mounted) return;
+    try {
+      await Api.storage.write(
+        key: session.key,
+        value: jsonEncode(session.turns),
+      );
+      if (mounted) append(session.summary);
+    } catch (_) {
+      if (mounted) toast(context, '통화 기록을 저장하지 못했어요.');
+    }
+  }
+
+  void append(Json entry) {
+    setState(() => messages.add(entry));
     api.prefs.setString(
       'chat',
       jsonEncode(
         messages.skip(messages.length > 80 ? messages.length - 80 : 0).toList(),
       ),
     );
+    if (messages.length > 80) {
+      final expired = messages[messages.length - 81]['call'];
+      if (expired != null) unawaited(Api.storage.delete(key: expired));
+    }
     bottom();
   }
 
@@ -118,6 +141,7 @@ class _ChatState extends State<Chat> {
     try {
       final body = {
         'messages': messages.reversed
+            .where((m) => m['call'] == null)
             .take(10)
             .toList()
             .reversed
@@ -299,36 +323,6 @@ class _ChatState extends State<Chat> {
       ],
     ),
   );
-  Widget message(String text, bool mine, {Widget? child}) => Align(
-    alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-    child: Container(
-      margin: const EdgeInsets.only(top: 10),
-      padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
-      constraints: BoxConstraints(
-        maxWidth: MediaQuery.sizeOf(context).width * .82,
-      ),
-      decoration: BoxDecoration(
-        color: mine ? purple : bubble,
-        borderRadius: BorderRadius.only(
-          topLeft: const Radius.circular(22),
-          topRight: const Radius.circular(22),
-          bottomLeft: Radius.circular(mine ? 22 : 7),
-          bottomRight: Radius.circular(mine ? 7 : 22),
-        ),
-      ),
-      child:
-          child ??
-          SelectableText(
-            text,
-            style: const TextStyle(
-              color: Color(0xfff7f7fc),
-              fontSize: 16,
-              height: 1.46,
-              letterSpacing: -.25,
-            ),
-          ),
-    ),
-  );
   Widget starters() => Container(
     margin: const EdgeInsets.only(top: 12, right: 27),
     padding: const EdgeInsets.fromLTRB(16, 18, 16, 3),
@@ -428,7 +422,7 @@ class _ChatState extends State<Chat> {
                         isApple(context)
                             ? CupertinoIcons.phone
                             : Icons.call_rounded,
-                        busy ? null : () => push(VoiceView(api, add)),
+                        busy ? null : openCall,
                         '음성 대화',
                         key: const ValueKey('phone'),
                         size: 40,
@@ -507,74 +501,82 @@ class _ChatState extends State<Chat> {
                           ),
                           Arrive(
                             message(
+                              context,
                               '안녕하세요, 햄치예요! 🐹\n오늘은 어떤 일을 도와드릴까요?',
                               false,
                             ),
                           ),
                         ],
                         if (messages.isEmpty) Arrive(starters()),
-                        for (final (i, m) in messages.indexed) ...[
-                          if (i == 0 ||
-                              m['time'] - messages[i - 1]['time'] > 1800000)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 16),
-                              child: Center(
-                                child: Text(
-                                  TimeOfDay.fromDateTime(
-                                    DateTime.fromMillisecondsSinceEpoch(
-                                      m['time'],
+                        for (final (i, m) in messages.indexed)
+                          if (i >= messages.length - 80) ...[
+                            if (i == 0 ||
+                                m['time'] - messages[i - 1]['time'] > 1800000)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 16),
+                                child: Center(
+                                  child: Text(
+                                    TimeOfDay.fromDateTime(
+                                      DateTime.fromMillisecondsSinceEpoch(
+                                        m['time'],
+                                      ),
+                                    ).format(context),
+                                    style: const TextStyle(
+                                      color: muted,
+                                      fontSize: 12,
                                     ),
-                                  ).format(context),
-                                  style: const TextStyle(
-                                    color: muted,
-                                    fontSize: 12,
                                   ),
                                 ),
                               ),
+                            Arrive(
+                              m['call'] != null
+                                  ? CallRow(m)
+                                  : message(
+                                      context,
+                                      m['content'],
+                                      m['role'] == 'user',
+                                    ),
+                              key: ValueKey(i),
                             ),
-                          Arrive(
-                            message(m['content'], m['role'] == 'user'),
-                            key: ValueKey(i),
-                          ),
-                          if (m['sources'] != null)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 9),
-                              child: Wrap(
-                                spacing: 6,
-                                runSpacing: 6,
-                                children: [
-                                  for (final cite in m['sources'])
-                                    ActionChip(
-                                      avatar: const Icon(
-                                        Icons.link,
-                                        size: 16,
-                                        color: lilac,
-                                      ),
-                                      tooltip: cite['title'],
-                                      label: Text(
-                                        Uri.parse(cite['url']).host,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                      onPressed: () => push(
-                                        BrowserView(
-                                          api,
-                                          initialUrl: cite['url'],
+                            if (m['sources'] != null)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 9),
+                                child: Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: [
+                                    for (final cite in m['sources'])
+                                      ActionChip(
+                                        avatar: const Icon(
+                                          Icons.link,
+                                          size: 16,
+                                          color: lilac,
+                                        ),
+                                        tooltip: cite['title'],
+                                        label: Text(
+                                          Uri.parse(cite['url']).host,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                        onPressed: () => push(
+                                          BrowserView(
+                                            api,
+                                            initialUrl: cite['url'],
+                                          ),
                                         ),
                                       ),
-                                    ),
-                                ],
+                                  ],
+                                ),
                               ),
-                            ),
-                          if (i == browserMessage && remote != null)
-                            Arrive(
-                              BrowserActivity(remote!),
-                              key: ObjectKey(remote),
-                            ),
-                        ],
+                            if (i == browserMessage && remote != null)
+                              Arrive(
+                                BrowserActivity(remote!),
+                                key: ObjectKey(remote),
+                              ),
+                          ],
                         if (busy)
                           Arrive(
-                            message('', false, child: const Dots()),
+                            message(context, '', false, child: const Dots()),
                             key: const ValueKey('pending'),
                           ),
                       ],

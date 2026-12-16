@@ -7,14 +7,15 @@ import 'package:flutter/services.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'api.dart';
 import 'voice.dart';
+import 'call_history.dart';
 import 'style.dart';
 
 enum Output { phone, speaker, bluetooth }
 
 class VoiceView extends StatefulWidget {
-  const VoiceView(this.api, this.onText, {super.key});
+  const VoiceView(this.api, this.session, {super.key});
   final Api api;
-  final void Function(bool, String) onText;
+  final CallSession session;
   @override
   State<VoiceView> createState() => _VoiceViewState();
 }
@@ -23,13 +24,12 @@ class _VoiceViewState extends State<VoiceView> {
   String status = '연결 중…';
   bool muted = false;
   Output output = Output.phone;
-  final elapsed = Stopwatch();
+  Stopwatch get elapsed => widget.session.elapsed;
   Timer? clock;
-  late final Call call = Call(widget.api, update, widget.onText);
+  late final Call call = Call(widget.api, update, widget.session);
   void update(String s) {
     if (!mounted) return;
-    if (s == '듣고 있어요' && !elapsed.isRunning && !call.closed) {
-      elapsed.start();
+    if (elapsed.isRunning && clock == null && !call.closed) {
       clock = Timer.periodic(const Duration(seconds: 1), (_) {
         if (mounted) setState(() {});
       });
@@ -168,8 +168,7 @@ class CallScreen extends StatelessWidget {
   final Output output;
   final VoidCallback onMute, onEnd;
   final ValueChanged<Output> onRoute;
-  String get duration =>
-      '${(seconds ~/ 60).toString().padLeft(2, '0')}:${(seconds % 60).toString().padLeft(2, '0')}';
+  String get duration => callDuration(seconds);
   @override
   Widget build(BuildContext context) {
     final apple = isApple(context);

@@ -265,3 +265,35 @@ class PlatformSurface extends StatelessWidget {
     );
   }
 }
+
+Widget message(BuildContext context, String text, bool mine, {Widget? child}) =>
+    Align(
+      alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+      child: Container(
+        margin: const EdgeInsets.only(top: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
+        constraints: BoxConstraints(
+          maxWidth: MediaQuery.sizeOf(context).width * .82,
+        ),
+        decoration: BoxDecoration(
+          color: mine ? purple : bubble,
+          borderRadius: BorderRadius.only(
+            topLeft: const Radius.circular(22),
+            topRight: const Radius.circular(22),
+            bottomLeft: Radius.circular(mine ? 22 : 7),
+            bottomRight: Radius.circular(mine ? 7 : 22),
+          ),
+        ),
+        child:
+            child ??
+            SelectableText(
+              text,
+              style: const TextStyle(
+                color: Color(0xfff7f7fc),
+                fontSize: 16,
+                height: 1.46,
+                letterSpacing: -.25,
+              ),
+            ),
+      ),
+    );

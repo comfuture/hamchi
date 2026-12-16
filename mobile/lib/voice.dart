@@ -3,12 +3,13 @@ import 'dart:convert';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:http/http.dart' as http;
 import 'api.dart';
+import 'call_history.dart';
 
 class Call {
-  Call(this.api, this.status, this.transcript);
+  Call(this.api, this.status, this.session);
   final Api api;
   final void Function(String) status;
-  final void Function(bool, String) transcript;
+  final CallSession session;
   RTCPeerConnection? pc;
   MediaStream? stream;
   RTCDataChannel? channel;
@@ -35,11 +36,15 @@ class Call {
       return;
     }
     pc = peer;
+    peer.onTrack = (event) {
+      if (!closed && event.track.kind == 'audio') event.track.enabled = true;
+    };
     await peer.addTrack(input.getAudioTracks().first, input);
     channel = await peer.createDataChannel('oai-events', RTCDataChannelInit());
     channel!.onMessage = (m) {
       if (closed) return;
       final event = jsonDecode(m.text);
+      session.record(event);
       switch (event['type']) {
         case 'session.created':
           status('듣고 있어요');
@@ -55,12 +60,6 @@ class Call {
           break;
         case 'output_audio_buffer.stopped':
           status('듣고 있어요');
-          break;
-        case 'conversation.item.input_audio_transcription.completed':
-          transcript(true, event['transcript']);
-          break;
-        case 'response.output_audio_transcript.done':
-          transcript(false, event['transcript']);
           break;
         case 'error':
           status('음성 처리 오류');
@@ -114,6 +113,7 @@ class Call {
   Future<void> close() async {
     if (closed) return;
     closed = true;
+    session.finish();
     timer?.cancel();
     for (final track in stream?.getTracks() ?? <MediaStreamTrack>[]) {
       await track.stop();
