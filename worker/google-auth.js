@@ -23,7 +23,7 @@ export async function googleBearer(credentials, scope, request) {
   );
   const response = await request(tokenUrl, {
     method: "POST",
-    redirect: "error",
+    redirect: "manual",
     signal: AbortSignal.timeout(8000),
     body: new URLSearchParams({
       grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",

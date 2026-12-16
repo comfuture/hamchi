@@ -57,7 +57,7 @@ export async function decode(credentials, token, request = fetch) {
       ":decodeIntegrityToken",
     {
       method: "POST",
-      redirect: "error",
+      redirect: "manual",
       signal: AbortSignal.timeout(10000),
       headers: {
         Authorization: "Bearer " + bearer,

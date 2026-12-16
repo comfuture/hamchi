@@ -35,7 +35,15 @@ export default {
       try {
         const result = await enroll(req, env);
         return result ? reply(result) : reply({}, 403);
-      } catch {
+      } catch (e) {
+        const reason = [
+          "Google authorization failed",
+          "Missing access token",
+          "Integrity decoder unavailable",
+        ].includes(e?.message)
+          ? e.message
+          : e?.name;
+        console.warn("Play enrollment unavailable", reason);
         return reply({}, 503);
       }
     }
