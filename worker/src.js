@@ -1,6 +1,6 @@
 import { connection, checkConnection, kinds } from "./connections.js";
 import { browse } from "./browser.js";
-import { chat, voice } from "./ai.js";
+import { chat, voice, extractMemory } from "./ai.js";
 import { authenticate } from "./device.js";
 export { Vault } from "./vault.js";
 const reply = (data, status = 200) =>
@@ -11,6 +11,7 @@ const limits = {
   "/vault": 400,
   "/chat": 150,
   "/voice": 8,
+  "/memory": 48,
 };
 export default {
   async fetch(req, env, ctx) {
@@ -37,6 +38,7 @@ export default {
       if (raw.length > 48000) return reply({}, 413);
       const body = JSON.parse(raw);
       if (path === "/voice") return reply(await voice(env, body));
+      if (path === "/memory") return reply(await extractMemory(env, body));
       if (path === "/chat") return reply(await chat(env, body));
       if (path === "/connections") {
         if (body.op === "save") await vault.save(...connection(body));

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chat, voice } from "./ai.js";
+import { chat, voice, extractMemory } from "./ai.js";
 test("offer search and browsing separately and prevent recursive browsing", async () => {
   const requests = [];
   const env = {
@@ -114,4 +114,46 @@ test("voice preset and instructions are scoped to each new session", async () =>
   );
   assert.match(sessions[1].instructions, /존댓말로/);
   assert.doesNotMatch(sessions[2].instructions, /존댓말로/);
+});
+test("memory is data, extraction is bounded and tools are absent", async () => {
+  const calls = [];
+  const env = {
+    AI: {
+      run: async (model, input, options) => {
+        calls.push({ input, options });
+        return {
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  summary: "짧게",
+                  threads: [
+                    { topic: "봄", decision: "서울숲", ignored: true },
+                    {},
+                  ],
+                }),
+              },
+            },
+          ],
+        };
+      },
+    },
+  };
+  const extracted = await extractMemory(env, {
+    exchanges: [{ user: "봄에는 서울숲에 가자" }],
+  });
+  assert.deepEqual(extracted.threads, [
+    { topic: "봄", decision: "서울숲", open: "" },
+  ]);
+  assert.equal(calls[0].input.tools, undefined);
+  assert.equal(calls[0].options.gateway.collectLog, false);
+  await chat(env, {
+    memory: "서울숲",
+    instructions: "한국어로",
+    messages: [{ role: "user", content: "어디였지?" }],
+  });
+  const { messages } = calls[1].input;
+  assert.match(messages[0].content, /한국어로/);
+  assert.equal(messages.find((m) => m.content.includes("서울숲")).role, "user");
+  assert.equal(messages.at(-1).content, "어디였지?");
 });
