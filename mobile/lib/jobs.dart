@@ -30,9 +30,14 @@ class JobBoard extends ChangeNotifier {
   final items = <String, Json>{};
   Timer? _timer;
   bool _loading = false, _disposed = false, offline = false;
+  bool _refreshAgain = false;
   bool get loading => _loading;
   Future<void> refresh() async {
-    if (_loading || _disposed) return;
+    if (_disposed) return;
+    if (_loading) {
+      _refreshAgain = true;
+      return;
+    }
     _timer?.cancel();
     _loading = true;
     try {
@@ -60,7 +65,11 @@ class JobBoard extends ChangeNotifier {
       _loading = false;
       if (!_disposed) {
         notifyListeners();
-        if (offline || items.values.any((v) => v['status'] == 'running')) {
+        if (_refreshAgain) {
+          _refreshAgain = false;
+          unawaited(refresh());
+        } else if (offline ||
+            items.values.any((v) => v['status'] == 'running')) {
           _timer = Timer(Duration(seconds: offline ? 25 : 5), refresh);
         }
       }

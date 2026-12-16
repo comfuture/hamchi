@@ -58,10 +58,10 @@ class Chat extends StatefulWidget {
   const Chat(this.api, {super.key});
   final Api api;
   @override
-  State<Chat> createState() => _ChatState();
+  State<Chat> createState() => ChatState();
 }
 
-class _ChatState extends State<Chat> {
+class ChatState extends State<Chat> {
   Api get api => widget.api;
   final scaffold = GlobalKey<ScaffoldState>();
   final input = TextEditingController(), scroll = ScrollController();
@@ -98,6 +98,62 @@ class _ChatState extends State<Chat> {
     api.prefs.setString('chat', jsonEncode(messages));
   }
 
+  Json? _notificationTarget;
+
+  void showTaskResult(String id) {
+    if (!mounted) return;
+    _notificationTarget = messages.where((m) => m['job'] == id).firstOrNull;
+    if (_notificationTarget == null) return;
+    // A tap may arrive before the first poll, or while an older poll is in flight.
+    _revealResult();
+    unawaited(jobs.refresh());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Leave an active call or unfinished edit intact and reveal on return.
+    if (ModalRoute.isCurrentOf(context) == true) _revealResult();
+  }
+
+  void _revealResult() {
+    final target = _notificationTarget;
+    if (target == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          !identical(_notificationTarget, target) ||
+          ModalRoute.isCurrentOf(context) != true ||
+          !scroll.hasClients) {
+        return;
+      }
+      final status = jobs.items[target['job']]?['status'];
+      if (target['answer'] == null &&
+          status != 'failed' &&
+          status != 'cancelled' &&
+          !jobs.offline) {
+        return;
+      }
+      _notificationTarget = null;
+      final row = GlobalObjectKey(target).currentContext?.findRenderObject();
+      final viewport = _viewport.currentContext?.findRenderObject();
+      if (row is! RenderBox || viewport is! RenderBox) return;
+      // The chat scrolls in reverse. Keep the task and first line below the floating avatar.
+      final top = row.localToGlobal(Offset.zero, ancestor: viewport).dy;
+      final position = scroll.position;
+      final offset = (scroll.offset + 112 - top).clamp(
+        position.minScrollExtent,
+        position.maxScrollExtent,
+      );
+      scroll.animateTo(
+        offset,
+        duration: const Duration(milliseconds: 330),
+        curve: Curves.easeOutCubic,
+      );
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  final _viewport = GlobalKey();
   TaskNotifications? notifications;
   @override
   void initState() {
@@ -114,10 +170,9 @@ class _ChatState extends State<Chat> {
       messages.addAll((jsonDecode(history) as List).cast<Json>());
     }
     api.memory.schedule(messages);
+    jobs.addListener(_revealResult);
     if (Platform.isAndroid) {
-      notifications = TaskNotifications(api, (id) {
-        if (mounted) jobs.open(context, id);
-      });
+      notifications = TaskNotifications(api, showTaskResult);
       unawaited(notifications!.start());
     }
     lifecycle = AppLifecycleListener(
@@ -620,6 +675,7 @@ class _ChatState extends State<Chat> {
               children: [
                 Positioned.fill(
                   child: SingleChildScrollView(
+                    key: _viewport,
                     controller: scroll,
                     reverse: true,
                     keyboardDismissBehavior:
@@ -674,8 +730,33 @@ class _ChatState extends State<Chat> {
                                     m['role'] == 'user',
                                     onLink: openSource,
                                   ),
-                            key: ValueKey(i),
+                            key: m['job'] != null
+                                ? GlobalObjectKey(m)
+                                : ValueKey(i),
                           ),
+                          if (m['job'] != null && m['answer'] == null)
+                            ListenableBuilder(
+                              listenable: jobs,
+                              builder: (_, _) =>
+                                  jobs.items[m['job']]?['status'] == 'running'
+                                  ? const Padding(
+                                      padding: EdgeInsets.fromLTRB(
+                                        12,
+                                        7,
+                                        12,
+                                        2,
+                                      ),
+                                      child: Text(
+                                        '작업하는 동안 다른 이야기를 나누셔도 돼요.',
+                                        style: TextStyle(
+                                          color: muted,
+                                          fontSize: 13,
+                                          height: 1.4,
+                                        ),
+                                      ),
+                                    )
+                                  : const SizedBox.shrink(),
+                            ),
                           if (m['job'] != null && m['answer'] is String)
                             Arrive(
                               message(

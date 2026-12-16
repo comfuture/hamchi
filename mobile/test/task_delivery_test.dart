@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hamchi/agent_memory.dart';
 import 'package:hamchi/api.dart';
-import 'package:hamchi/main.dart' show Chat;
+import 'package:hamchi/main.dart' show Chat, ChatState;
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _Tasks extends Fake implements Api {
@@ -35,6 +35,44 @@ class _Tasks extends Fake implements Api {
 }
 
 void main() {
+  testWidgets(
+    'tapping a push waits for the answer and reveals its card above later conversation',
+    (t) async {
+      await t.binding.setSurfaceSize(const Size(384, 800));
+      addTearDown(() => t.binding.setSurfaceSize(null));
+      SharedPreferences.setMockInitialValues({
+        'chat': jsonEncode([
+          for (int i = 0; i < 20; i++)
+            {'role': 'user', 'content': '질문 $i', 'time': 1},
+          {'job': 'a', 'time': 2},
+          for (int i = 0; i < 20; i++)
+            {'role': 'user', 'content': '후속 질문 $i', 'time': 3},
+        ]),
+      });
+      final api = _Tasks(await SharedPreferences.getInstance());
+      final key = GlobalKey<ChatState>();
+      await t.pumpWidget(MaterialApp(home: Chat(api, key: key)));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 500));
+      const hint = '작업하는 동안 다른 이야기를 나누셔도 돼요.';
+      expect(find.text(hint), findsOneWidget);
+      expect(key.currentState!.scroll.offset, 0);
+      key.currentState!.showTaskResult('a');
+      await t.pump();
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 500));
+      expect(find.text(hint), findsNothing);
+      expect(find.text('둘러보기'), findsOneWidget);
+      final result = find.byKey(const ValueKey('answer-a'));
+      expect(t.getTopLeft(result).dy, inInclusiveRange(150, 250));
+      expect(key.currentState!.scroll.offset, greaterThan(0));
+      key.currentState!.showTaskResult('unknown');
+      await t.pump();
+      expect(t.takeException(), isNull);
+      await t.pumpWidget(const SizedBox());
+    },
+  );
+
   testWidgets(
     'deliver out-of-order completions once beside the matching job, including after restart',
     (t) async {
