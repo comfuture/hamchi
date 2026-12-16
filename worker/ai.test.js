@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chat, voice, extractMemory } from "./ai.js";
+import { chat, voice, extractMemory, search, taskSearch } from "./ai.js";
 function mockModel(answer) {
   return {
     AI: {
@@ -124,6 +124,8 @@ test("web research returns distinct sources without launching a browser", async 
         ],
       };
     assert.equal(req.tools[0].type, "web_search");
+    assert.equal(req.max_tool_calls, 1);
+    assert.equal(req.tools[0].search_context_size, "low");
     return {
       output: [
         { type: "web_search_call", status: "completed" },
@@ -139,6 +141,11 @@ test("web research returns distinct sources without launching a browser", async 
       ],
     };
   });
+  env.AI.websearch = async () =>
+    Response.json(
+      { error: { code: "web_search_payment_required" } },
+      { status: 402 },
+    );
   const data = await chat(env, {
     messages: [{ role: "user", content: "research" }],
   });
@@ -243,4 +250,65 @@ test("only capable calls receive Live backend function schemas", async () => {
   );
   assert.match(session.instructions, /www\.naver\.com/);
   assert.doesNotMatch(session.instructions, /도구를 사용할 수 없어/);
+});
+
+test("Ceramic is billed separately and citations can only select returned HTTPS pages", async () => {
+  let summaries = 0;
+  const env = mockModel((req) => {
+    summaries++;
+    assert.equal(req.tools, undefined);
+    const input = JSON.parse(req.input[1].content);
+    assert.equal(input.pages.length, 1);
+    assert.equal(input.pages[0].description.length, 480);
+    return message(
+      JSON.stringify({
+        answer: "근거",
+        sources: [1, 1, 999, "https://invalid.example"],
+      }),
+    );
+  });
+  env.AI.websearch = async (request) => {
+    assert.deepEqual(request, {
+      provider: "ceramic",
+      gatewayId: "default",
+      query: "달",
+      limit: 5,
+    });
+    return Response.json({
+      items: [
+        "file:///tmp",
+        "https://a:b@example.org/",
+        "https://example.org/#one",
+        "https://example.org/#two",
+      ].map((url) => ({ url, title: "달", description: "x".repeat(8000) })),
+    });
+  };
+  assert.deepEqual(await search(env, "달", { instructions: "private" }), {
+    mode: "search",
+    text: "근거",
+    sources: [{ title: "달", url: "https://example.org/" }],
+  });
+  const step = await taskSearch(env, "달");
+  assert.match(step.output, /https:\/\/example.org/);
+  assert.equal(summaries, 1);
+});
+test("empty, failed or ungrounded searches do not trigger a second paid lookup", async () => {
+  let calls = 0;
+  const env = mockModel(() => {
+    calls++;
+    return message('{"answer":"unverified","sources":[42]}');
+  });
+  env.AI.websearch = async () => Response.json({ items: [] });
+  assert.deepEqual((await search(env, "q")).sources, []);
+  for (const status of [402, 429, 500]) {
+    env.AI.websearch = async () => Response.json({}, { status });
+    await assert.rejects(search(env, "q"), /Search unavailable/);
+  }
+  assert.equal(calls, 0);
+  env.AI.websearch = async () =>
+    Response.json({
+      items: [{ url: "https://example.org", description: "page" }],
+    });
+  assert.doesNotMatch((await search(env, "q")).text, /unverified/);
+  assert.equal(calls, 1);
 });

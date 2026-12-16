@@ -87,6 +87,8 @@ API 커넥터에는 계정 조회용 GET 주소, MCP에는 HTTPS 서버 주소�
 
 Worker 한 개에 Workers AI, Browser Run, SQLite Durable Objects, Workflows, 정적 에셋을 바인딩합니다. Node.js 24 환경에서 검증했습니다. 최초 빌드에는 linux/arm64 컨테이너를 실행할 수 있는 Docker가 필요합니다. `worker/build-python.sh`가 별도 읽기 전용 디스크를 만들고 `prepare-shell.mjs`가 이미지와 각 조각의 SHA-256을 `python-image.json`과 비교합니다. 이미 검증된 에셋이 있으면 Docker 빌드를 생략합니다. 설치별 셸 Durable Object는 도구 디스크만 SQLite에 캐시하고 마지막 시작 후 7일이 지나면 캐시 테이블을 삭제합니다. AI Gateway `default`의 Provider Keys에 OpenAI 키를 `default` 별칭으로 등록하세요. 모든 OpenAI 호출은 이 키를 지정하고 `cf-aig-no-wholesale: true`로 Unified Billing 전환을 차단합니다. 채팅, 검색 요약, 메모리, 장기 작업 및 통화 중 도구 판단은 `gpt-6.1-terra`, 음성은 `gpt-live-1.1`을 사용합니다. 신규 환경에서는 `worker/wrangler.jsonc`의 Worker 이름을 본인 환경에 맞게 바꾸세요.
 
+공개 웹 검색은 [Cloudflare Web Search의 Ceramic](https://developers.cloudflare.com/web-search/providers/)을 우선 사용합니다. 기본 Gateway에 Ceramic 키가 없으면 계정의 AI Gateway 선불 크레딧에서 검색료가 차감됩니다. 공개 검색어만 전달하며 Gateway 로그 설정이 적용됩니다. 최대 5개 결과의 설명을 각각 480자로 제한합니다. 채팅과 통화는 Terra가 참고한 출처를 표시하고, 장기 작업은 다음 계획 단계에서 검색 자료를 직접 읽습니다. 잔액 부족 오류(`402 web_search_payment_required`)에 한해 OpenAI BYOK 웹 검색을 최대 한 번 사용하므로 더 높은 검색료가 발생할 수 있습니다. 빈 결과나 다른 오류에는 유료 검색을 반복하지 않습니다.
+
 ```sh
 cd worker
 npm ci
