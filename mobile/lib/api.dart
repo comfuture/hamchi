@@ -85,8 +85,10 @@ class Api {
     return result;
   }
 
-  Future<WebSocket> browser() async {
-    final uri = Uri.parse('wss://$host/browse');
+  Future<WebSocket> browser() => _socket('/browse');
+  Future<WebSocket> shell() => _socket('/shell');
+  Future<WebSocket> _socket(String path) async {
+    final uri = Uri.parse('wss://$host$path');
     return WebSocket.connect(
       uri.toString(),
       headers: await signer.headers('GET', uri, []),

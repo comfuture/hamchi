@@ -12,6 +12,7 @@ import 'connections.dart';
 import 'call_screen.dart';
 import 'call_history.dart';
 import 'settings.dart';
+import 'shell.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -61,6 +62,7 @@ class _ChatState extends State<Chat> {
   final messages = <Json>[];
   bool busy = false;
   Remote? remote;
+  final shells = ShellHub();
   int browserMessage = -1;
   @override
   void initState() {
@@ -74,6 +76,7 @@ class _ChatState extends State<Chat> {
 
   @override
   void dispose() {
+    shells.dispose();
     remote?.dispose();
     input.dispose();
     scroll.dispose();
@@ -261,6 +264,11 @@ class _ChatState extends State<Chat> {
     for (final row in <(IconData, String, VoidCallback)>[
       (CupertinoIcons.compass, '둘러보기', explore),
       (CupertinoIcons.globe, '클라우드 브라우저', () => push(BrowserView(api))),
+      (
+        CupertinoIcons.chevron_left_slash_chevron_right,
+        '인스턴트 셸',
+        () => push(ShellPage(api, shells)),
+      ),
       (CupertinoIcons.link, '커넥터', () => openConnections()),
       (CupertinoIcons.lock, 'Cloud Vault', () => push(VaultView(api))),
       (
