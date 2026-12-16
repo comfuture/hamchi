@@ -1,0 +1,10 @@
+{
+  "name":"mori-live-7f3d",
+  "main":"src.js",
+  "compatibility_date":"2026-12-01",
+  "ai":{"binding":"AI"},
+  "browser":{"binding":"BROWSER"},
+  "durable_objects":{"bindings":[{"name":"VAULT","class_name":"Vault"}]},
+  "migrations":[{"tag":"v1","new_sqlite_classes":["Vault"]}],
+  "observability":{"enabled":false}
+}
