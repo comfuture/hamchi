@@ -13,6 +13,7 @@ import 'browser.dart';
 import 'discover.dart';
 import 'connections.dart';
 import 'skills.dart';
+import 'mentions.dart';
 import 'call_screen.dart';
 import 'call_tools.dart';
 import 'call_history.dart';
@@ -65,6 +66,7 @@ class Chat extends StatefulWidget {
 class ChatState extends State<Chat> {
   Api get api => widget.api;
   final scaffold = GlobalKey<ScaffoldState>();
+  final composerFocus = FocusNode();
   final input = TextEditingController(), scroll = ScrollController();
   final messages = <Json>[];
   bool busy = false;
@@ -208,6 +210,7 @@ class ChatState extends State<Chat> {
     jobs.dispose();
     shells.dispose();
     browsers.dispose();
+    composerFocus.dispose();
     input.dispose();
     scroll.dispose();
     super.dispose();
@@ -661,12 +664,13 @@ class ChatState extends State<Chat> {
             Expanded(
               child: TextField(
                 controller: input,
+                focusNode: composerFocus,
                 minLines: 1,
                 maxLines: 4,
                 textInputAction: TextInputAction.send,
                 onSubmitted: submit,
                 decoration: const InputDecoration(
-                  hintText: '메시지 보내기',
+                  hintText: '메시지 보내기 · @',
                   border: InputBorder.none,
                   enabledBorder: InputBorder.none,
                   focusedBorder: InputBorder.none,
@@ -939,7 +943,13 @@ class ChatState extends State<Chat> {
           ),
           ListenableBuilder(
             listenable: browsers,
-            child: composer(),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                MentionSuggestions(api, input, composerFocus),
+                composer(),
+              ],
+            ),
             builder: (_, child) {
               final tab = browsers.active;
               if (tab == null) return child!;
