@@ -188,7 +188,7 @@ export function browse(env, vault, ctx) {
         width: 420,
         height: 600,
         deviceScaleFactor: 1.5,
-        isMobile: true,
+        isMobile: false,
         hasTouch: false,
       });
       await page.setContent(home("web"));
