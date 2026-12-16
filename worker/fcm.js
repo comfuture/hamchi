@@ -37,17 +37,14 @@ async function bearer(credentials, request) {
 }
 
 export async function registerDevice(env, vault, body) {
-  if (body.token === "") {
-    await vault.removeMessagingToken();
+  if (body.fid === "") {
+    await vault.removeMessagingId();
     return { enabled: false };
   }
   if (!env.FCM_SERVICE_ACCOUNT) return { enabled: false };
-  if (
-    typeof body.token !== "string" ||
-    !/^[a-zA-Z0-9_:-]{32,4096}$/.test(body.token)
-  )
+  if (typeof body.fid !== "string" || !/^[A-Za-z0-9_-]{22}$/.test(body.fid))
     throw Error("Invalid registration");
-  await vault.setMessagingToken(body.token);
+  await vault.setMessagingId(body.fid);
   return { enabled: true };
 }
 
@@ -55,7 +52,7 @@ export async function sendCompletion(env, vault, id, status, request = fetch) {
   if (!env.FCM_SERVICE_ACCOUNT || !["complete", "failed"].includes(status))
     return false;
   if ((await vault.taskStatus(id))?.status !== status) return false;
-  const saved = await vault.messagingToken();
+  const saved = await vault.messagingId();
   if (!saved) return false;
   const credentials = JSON.parse(env.FCM_SERVICE_ACCOUNT);
   const token = await bearer(credentials, request);
@@ -73,7 +70,7 @@ export async function sendCompletion(env, vault, id, status, request = fetch) {
     },
     body: JSON.stringify({
       message: {
-        token: saved.token,
+        fid: saved.fid,
         data: { hamchi_task: id },
         notification: {
           title: "햄치",
@@ -90,7 +87,7 @@ export async function sendCompletion(env, vault, id, status, request = fetch) {
   if (res.status === 404) {
     const detail = await res.json().catch(() => null);
     if (detail?.error?.details?.some((d) => d.errorCode === "UNREGISTERED"))
-      await vault.removeMessagingToken(saved.version);
+      await vault.removeMessagingId(saved.version);
   }
   if (res.status === 429 || res.status >= 500) throw Error("Retry delivery");
   return false;

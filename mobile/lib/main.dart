@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Platform;
 
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
@@ -14,6 +15,7 @@ import 'call_history.dart';
 import 'settings.dart';
 import 'shell.dart';
 import 'jobs.dart';
+import 'task_notifications.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -66,6 +68,7 @@ class _ChatState extends State<Chat> {
   final shells = ShellHub();
   late final jobs = JobBoard(api);
   int browserMessage = -1;
+  TaskNotifications? notifications;
   @override
   void initState() {
     super.initState();
@@ -74,11 +77,18 @@ class _ChatState extends State<Chat> {
       messages.addAll((jsonDecode(history) as List).cast<Json>());
     }
     api.memory.schedule(messages);
+    if (Platform.isAndroid) {
+      notifications = TaskNotifications(api, (id) {
+        if (mounted) jobs.open(context, id);
+      });
+      unawaited(notifications!.start());
+    }
     if (messages.any((m) => m['job'] != null)) jobs.refresh();
   }
 
   @override
   void dispose() {
+    notifications?.dispose();
     jobs.dispose();
     shells.dispose();
     remote?.dispose();
@@ -161,6 +171,7 @@ class _ChatState extends State<Chat> {
       if (res['job'] case final String id) {
         messages.last.remove('turn');
         jobs.track(id);
+        unawaited(notifications?.sync(newTask: true));
         append({'job': id, 'time': DateTime.now().millisecondsSinceEpoch});
         return;
       }

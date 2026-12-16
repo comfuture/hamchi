@@ -1,5 +1,11 @@
 package kim.changkyun.hamchi
 
+import android.app.NotificationManager
+import android.content.Intent
+import android.os.Build
+import com.google.firebase.FirebaseApp
+import com.google.firebase.messaging.FirebaseMessaging
+import com.google.firebase.installations.FirebaseInstallations
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
@@ -16,6 +22,43 @@ import java.security.Signature
 import java.security.spec.ECGenParameterSpec
 
 class MainActivity : FlutterActivity() {
+    private var notifications: MethodChannel? = null
+    private var notificationPermission: MethodChannel.Result? = null
+
+    private fun taskFrom(intent: Intent?): String? {
+        val id = intent?.getStringExtra("hamchi_task") ?: return null
+        intent.removeExtra("hamchi_task")
+        return id.takeIf { it.matches(Regex("[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}")) }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        taskFrom(intent)?.let { notifications?.invokeMethod("open", it) }
+    }
+
+    private fun registration(result: MethodChannel.Result, prompt: Boolean) {
+        if (FirebaseApp.getApps(this).isEmpty()) {
+            result.success(null)
+            return
+        }
+        if (prompt && Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != 0 &&
+            notificationPermission == null) {
+            notificationPermission = result
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 424)
+            return
+        }
+        if (Build.VERSION.SDK_INT >= 24 && getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() != true) {
+            result.success("")
+            return
+        }
+        FirebaseMessaging.getInstance().register()
+            .onSuccessTask { FirebaseInstallations.getInstance().id }
+            .addOnCompleteListener {
+                result.success(if (it.isSuccessful) it.result else null)
+            }
+    }
+
     private var tone: AudioTrack? = null
     private fun stopTone() {
         tone?.release()
@@ -31,6 +74,10 @@ class MainActivity : FlutterActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, results)
+        if (requestCode == 424) {
+            notificationPermission?.let { registration(it, false) }
+            notificationPermission = null
+        }
         if (requestCode == 423) {
             permissionCallback?.success(results.firstOrNull() == 0)
             permissionCallback = null
@@ -39,6 +86,14 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        notifications = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hamchi/notifications")
+        notifications?.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "initial" -> result.success(taskFrom(intent))
+                "fid" -> registration(result, call.arguments == true)
+                else -> result.notImplemented()
+            }
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hamchi/tones")
             .setMethodCallHandler { call, result ->
                 stopTone()

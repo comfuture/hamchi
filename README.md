@@ -43,6 +43,14 @@ flutter run --dart-define=WORKER=your-worker.example.com
 - 작업은 공개 페이지 읽기, 웹 검색, 네트워크 없는 일회용 Alpine 셸을 사용합니다. 셸 명령 간 파일은 유지되지 않습니다. 수동 셸 사용 중에는 자동 셸이 최대 165초까지 기다립니다. 자동화는 브라우저 로그인과 사용자 셸의 파일에 접근하지 않습니다. 작업당 도구 24회, 도구 결과당 최대 4,000자입니다. 모델의 단계 설명은 사용자에게 보여 주기 위한 요약입니다.
 - [computerplease](https://github.com/comfuture/computerplease/tree/10ae70012b22a7c70d766938927dec10548b3c9f)의 커널 운용과 타이머 처리를 참고했습니다. [라이선스](docs/licenses/computerplease.txt). 배포 빌드에서 고정된 unkernel 릴리스의 기본 Alpine 이미지를 내려받아 SHA-256을 확인합니다. 별도 SSH 서버는 필요 없습니다.
 
+### Android 작업 알림 구성
+
+첫 백그라운드 작업에서 알림 권한을 요청합니다. 앱을 다시 열 때 권한과 Firebase 설치 ID을 확인합니다. Worker는 기기 서명이 있는 요청만 받고, 설치별 Vault에 설치 ID을 암호화해 저장합니다. 앱이 백그라운드에 있는 동안 작업이 완료되거나 실패하면 Android 시스템 알림을 보냅니다. 작업 내용은 알림에 담지 않습니다. 알림을 탭하면 해당 설치의 서명으로 작업 기록을 조회합니다.
+
+- Firebase에서 Android 패키지 `kim.changkyun.hamchi`를 등록하고 `mobile/android/app/google-services.json`을 로컬에 둡니다.
+- [FCM HTTP v1](https://firebase.google.com/docs/cloud-messaging/send/v1-api)을 활성화하고 메시지 발송 권한이 있는 서비스 계정 JSON을 `worker`에서 `npx wrangler secret put FCM_SERVICE_ACCOUNT`의 표준 입력으로 등록합니다. 발송용 키는 앱과 저장소에 넣지 않습니다.
+- 설정이 없으면 푸시 없이 실행됩니다. iOS의 원격 알림은 아직 연결하지 않았습니다.
+
 ## 커넥터와 Cloud Vault
 
 사이트 로그인은 커넥터의 추가 버튼이나 브라우저의 자물쇠에서 직접 저장합니다. 로그인 화면에서 입력할 칸을 먼저 탭한 뒤, 자물쇠에서 저장한 계정과 아이디 또는 비밀번호를 선택합니다. 비밀번호는 같은 HTTPS 출처의 비밀번호 입력란에만 입력됩니다. 제출은 사용자가 직접 합니다.

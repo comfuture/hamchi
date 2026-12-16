@@ -156,17 +156,17 @@ export class Vault extends DurableObject {
     const rows = await this.ctx.storage.list({ prefix: "task:" });
     return [...rows.values()].sort((a, b) => b.time - a.time);
   }
-  async setMessagingToken(token) {
+  async setMessagingId(fid) {
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const version = crypto.randomUUID();
     const cipher = await crypto.subtle.encrypt(
       { name: "AES-GCM", iv, additionalData: utf.encode("fcm:" + version) },
       await this.key(),
-      utf.encode(token),
+      utf.encode(fid),
     );
     await this.ctx.storage.put("fcm", { iv, cipher, version });
   }
-  async messagingToken() {
+  async messagingId() {
     const row = await this.ctx.storage.get("fcm");
     if (!row) return null;
     const plain = await crypto.subtle.decrypt(
@@ -179,11 +179,11 @@ export class Vault extends DurableObject {
       row.cipher,
     );
     return {
-      token: new TextDecoder().decode(plain),
+      fid: new TextDecoder().decode(plain),
       version: row.version,
     };
   }
-  async removeMessagingToken(version) {
+  async removeMessagingId(version) {
     return this.ctx.storage.transaction(async (tx) => {
       if (version && (await tx.get("fcm"))?.version !== version) return;
       await tx.delete("fcm");
