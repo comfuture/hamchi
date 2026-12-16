@@ -147,6 +147,25 @@ export default {
           : reply(await run());
       }
       if (path === "/connections") {
+        if (body.op === "suggest") {
+          const catalog = await vault.catalog();
+          const skills = await new SkillLibrary(
+            env.REGISTRY,
+            access.owner,
+          ).list();
+          return reply({
+            items: catalog.map(({ id, kind, provider, label }) => ({
+              id,
+              kind,
+              provider,
+              label,
+            })),
+            providers,
+            skills: skills
+              .filter((s) => s.enabled || s.connector)
+              .map(({ name }) => ({ name })),
+          });
+        }
         if (body.op === "save") {
           const args = connection(body);
           const [kind, origin, , value] = args;

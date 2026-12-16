@@ -177,3 +177,14 @@ test("adapt to recent errors, excluding raw tool data, and reset advice after re
   for (let i = 0; i < 5; i++) await record("ok" + i, []);
   assert.equal((await select()).lessons, undefined);
 });
+test("resolve exact inline skill mentions, skipping addresses and longer names", async () => {
+  const REGISTRY = database(),
+    library = new SkillLibrary(REGISTRY, "o");
+  await library.save({ document, enabled: false, connector: true });
+  const resolve = async (content) =>
+    (await routeSkill({ REGISTRY }, "o", { messages: [{ content }] })).selected
+      ?.name;
+  assert.equal(await resolve("부산 일정 @travel-summary 작성"), name);
+  assert.equal(await resolve("team@travel-summary 확인"), undefined);
+  assert.equal(await resolve("기타 @travel-summary-more 확인"), undefined);
+});
