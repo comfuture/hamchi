@@ -5,6 +5,7 @@ import 'dart:io' show Platform;
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'style.dart';
 import 'api.dart';
 import 'play_enrollment.dart';
@@ -72,7 +73,7 @@ class _ChatState extends State<Chat> {
     api,
     awaiting: pendingJobs,
     onAnswers: receiveAnswers,
-    onLink: openBrowser,
+    onLink: openSource,
   );
   late final AppLifecycleListener lifecycle;
   List<String> pendingJobs() => [
@@ -271,6 +272,23 @@ class _ChatState extends State<Chat> {
       input.text = prompt;
       input.selection = TextSelection.collapsed(offset: prompt.length);
     }
+  }
+
+  Future<void> openSource(String link) async {
+    final uri = Uri.tryParse(link);
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty) {
+      toast(context, '안전한 HTTPS 링크만 열 수 있어요.');
+      return;
+    }
+    try {
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+    } on PlatformException {
+      // The system may have no handler for this link.
+    }
+    if (mounted) toast(context, '기본 브라우저에서 링크를 열지 못했어요.');
   }
 
   Future<void> openBrowser([String? url]) async {
@@ -643,7 +661,7 @@ class _ChatState extends State<Chat> {
                                     context,
                                     m['content'],
                                     m['role'] == 'user',
-                                    onLink: openBrowser,
+                                    onLink: openSource,
                                   ),
                             key: ValueKey(i),
                           ),
@@ -653,7 +671,7 @@ class _ChatState extends State<Chat> {
                                 context,
                                 m['answer'],
                                 false,
-                                onLink: openBrowser,
+                                onLink: openSource,
                               ),
                               key: ValueKey('answer-${m['job']}'),
                             ),
@@ -677,7 +695,7 @@ class _ChatState extends State<Chat> {
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                       ),
-                                      onPressed: () => openBrowser(cite['url']),
+                                      onPressed: () => openSource(cite['url']),
                                     ),
                                 ],
                               ),
