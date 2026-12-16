@@ -39,8 +39,9 @@ class Remote extends ChangeNotifier {
             if (m['click'] == true) clicks++;
           }
           if (m['status'] != null) status = m['status'];
-          if (m['observation'] != null && !result.isCompleted)
+          if (m['observation'] != null && !result.isCompleted) {
             result.complete(m['observation']);
+          }
           if (m['notice'] != null) notice = m['notice'];
           if (m['error'] != null) {
             notice = m['error'];
@@ -217,11 +218,12 @@ class _BrowserViewState extends State<BrowserView> {
         ),
       ),
     );
-    if (next != null && next.isNotEmpty)
+    if (next != null && next.isNotEmpty) {
       r.send({
         'op': 'go',
         'url': next.startsWith('https://') ? next : 'https://$next',
       });
+    }
   }
 
   void vault() {
@@ -381,13 +383,14 @@ class _VaultViewState extends State<VaultView> {
   Future<void> load([Json body = const {'op': 'list'}]) async {
     try {
       final res = await widget.api.post('/vault', body);
-      if (mounted)
+      if (mounted) {
         setState(() {
           items = (res['items'] as List)
               .where((i) => origin.isEmpty || i['origin'] == origin)
               .toList();
           failed = false;
         });
+      }
     } catch (_) {
       if (mounted) setState(() => failed = true);
     }
@@ -435,8 +438,9 @@ class _VaultViewState extends State<VaultView> {
                   u.scheme != 'https' ||
                   u.host.isEmpty ||
                   label.text.trim().isEmpty ||
-                  value.text.isEmpty)
+                  value.text.isEmpty) {
                 return;
+              }
               Navigator.pop(ctx, {
                 'op': 'save',
                 'origin': u.origin,
