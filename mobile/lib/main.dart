@@ -13,6 +13,7 @@ import 'call_screen.dart';
 import 'call_history.dart';
 import 'settings.dart';
 import 'shell.dart';
+import 'jobs.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -63,6 +64,7 @@ class _ChatState extends State<Chat> {
   bool busy = false;
   Remote? remote;
   final shells = ShellHub();
+  late final jobs = JobBoard(api);
   int browserMessage = -1;
   @override
   void initState() {
@@ -72,10 +74,12 @@ class _ChatState extends State<Chat> {
       messages.addAll((jsonDecode(history) as List).cast<Json>());
     }
     api.memory.schedule(messages);
+    if (messages.any((m) => m['job'] != null)) jobs.refresh();
   }
 
   @override
   void dispose() {
+    jobs.dispose();
     shells.dispose();
     remote?.dispose();
     input.dispose();
@@ -147,9 +151,15 @@ class _ChatState extends State<Chat> {
     final turn = DateTime.now().millisecondsSinceEpoch;
     add(true, text.trim(), turn: turn);
     try {
-      final body = api.memory.request(messages);
+      final body = {...api.memory.request(messages), 'agent': true};
       var res = await api.post('/chat', body);
       if (!mounted) return;
+      if (res['job'] case final String id) {
+        messages.last.remove('turn');
+        jobs.track(id);
+        append({'job': id, 'time': DateTime.now().millisecondsSinceEpoch});
+        return;
+      }
       if (res['task'] != null) {
         remote?.stop();
         final r = Remote(api);
@@ -256,9 +266,8 @@ class _ChatState extends State<Chat> {
   void tools() => showModalBottomSheet(
     context: context,
     showDragHandle: true,
-    builder: (_) => SafeArea(
-      child: Column(mainAxisSize: MainAxisSize.min, children: links()),
-    ),
+    builder: (_) =>
+        SafeArea(child: ListView(shrinkWrap: true, children: links())),
   );
   List<Widget> links() => [
     for (final row in <(IconData, String, VoidCallback)>[
@@ -269,6 +278,7 @@ class _ChatState extends State<Chat> {
         '인스턴트 셸',
         () => push(ShellPage(api, shells)),
       ),
+      (CupertinoIcons.layers, '작업 기록', () => push(JobArchive(jobs))),
       (CupertinoIcons.link, '커넥터', () => openConnections()),
       (CupertinoIcons.lock, 'Cloud Vault', () => push(VaultView(api))),
       (
@@ -548,7 +558,9 @@ class _ChatState extends State<Chat> {
                               ),
                             ),
                           Arrive(
-                            m['call'] != null
+                            m['job'] != null
+                                ? JobRow(jobs, m['job'])
+                                : m['call'] != null
                                 ? CallRow(m)
                                 : message(
                                     context,

@@ -1,0 +1,424 @@
+import 'dart:async';
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
+import 'package:flutter/material.dart';
+import 'api.dart';
+import 'style.dart';
+
+const toolLabels = {'browser': '브라우저', 'shell': '셸', 'search': '검색'};
+String jobStatus(Json data) => switch (data['status']) {
+  'complete' => '작업 완료',
+  'failed' => '작업 실패',
+  'cancelled' => '작업 중단',
+  'running' =>
+    data['kind'] == 'tool'
+        ? '${toolLabels[data['tool']] ?? '도구'} 사용 중'
+        : '작업 중',
+  _ => '상태 확인 중',
+};
+String _clock(int time) {
+  final t = DateTime.fromMillisecondsSinceEpoch(time);
+  return '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+}
+
+// One shared status poll for the chat and archive, regardless of the row count.
+class JobBoard extends ChangeNotifier {
+  JobBoard(this.api);
+  final Api api;
+  final items = <String, Json>{};
+  Timer? _timer;
+  bool _loading = false, _disposed = false, offline = false;
+  bool get loading => _loading;
+  Future<void> refresh() async {
+    if (_loading || _disposed) return;
+    _timer?.cancel();
+    _loading = true;
+    try {
+      final r = await api.post('/tasks', {'op': 'list'});
+      for (final row in r['items']) {
+        items[row['id']] = row;
+      }
+      offline = false;
+    } catch (_) {
+      offline = true;
+    } finally {
+      _loading = false;
+      if (!_disposed) {
+        notifyListeners();
+        if (offline || items.values.any((v) => v['status'] == 'running')) {
+          _timer = Timer(Duration(seconds: offline ? 25 : 5), refresh);
+        }
+      }
+    }
+  }
+
+  void track(String id) {
+    items[id] = {
+      'id': id,
+      'time': DateTime.now().millisecondsSinceEpoch,
+      'status': 'running',
+    };
+    refresh();
+  }
+
+  void open(BuildContext context, String id) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => JobDetails(api, id)),
+    ).then((_) {
+      refresh();
+    });
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _timer?.cancel();
+    super.dispose();
+  }
+}
+
+class JobRow extends StatelessWidget {
+  const JobRow(this.board, this.id, {super.key});
+  final JobBoard board;
+  final String id;
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: board,
+    builder: (_, _) {
+      final data = board.items[id] ?? {};
+      final complete = data['status'] == 'complete';
+      final active = data['status'] == 'running';
+      final color = complete ? const Color(0xff88e3bc) : lilac;
+      return Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: Material(
+          color: surface,
+          borderRadius: BorderRadius.circular(26),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => board.open(context, id),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(10, 10, 16, 10),
+              child: Row(
+                children: [
+                  CircleAvatar(
+                    radius: 17,
+                    backgroundColor: color.withValues(alpha: .12),
+                    child: active
+                        ? SizedBox.square(
+                            dimension: 17,
+                            child: CircularProgressIndicator(
+                              color: color,
+                              strokeWidth: 2,
+                            ),
+                          )
+                        : Icon(
+                            complete
+                                ? CupertinoIcons.check_mark
+                                : CupertinoIcons.layers,
+                            color: color,
+                            size: 17,
+                          ),
+                  ),
+                  const SizedBox(width: 10),
+                  Text(jobStatus(data), style: bold),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      board.offline && active
+                          ? '다시 연결 중'
+                          : '도구 ${data['count'] ?? 0}회',
+                      style: const TextStyle(color: muted, fontSize: 13),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const Icon(
+                    CupertinoIcons.chevron_right,
+                    color: muted,
+                    size: 14,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+  );
+}
+
+class JobArchive extends StatefulWidget {
+  const JobArchive(this.board, {super.key});
+  final JobBoard board;
+  @override
+  State<JobArchive> createState() => _JobArchiveState();
+}
+
+class _JobArchiveState extends State<JobArchive> {
+  @override
+  void initState() {
+    super.initState();
+    widget.board.refresh();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final board = widget.board;
+    return Scaffold(
+      appBar: AppBar(title: const Text('작업 기록')),
+      body: ListenableBuilder(
+        listenable: board,
+        builder: (_, _) {
+          final items = board.items.values.toList()
+            ..sort((a, b) => b['time'].compareTo(a['time']));
+          return RefreshIndicator(
+            onRefresh: board.refresh,
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.all(18),
+              children: [
+                const Text(
+                  '여러 단계가 필요한 일을 채팅에서 맡기면 앱을 닫아도 햄치가 계속 진행해요.',
+                  style: TextStyle(color: muted, height: 1.5),
+                ),
+                if (board.offline)
+                  TextButton(
+                    onPressed: board.refresh,
+                    child: const Text('다시 연결'),
+                  ),
+                if (items.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 50),
+                    child: Center(
+                      child: board.loading
+                          ? const CircularProgressIndicator()
+                          : const Text('아직 작업 기록이 없어요.'),
+                    ),
+                  ),
+                for (final item in items) ...[
+                  Padding(
+                    padding: const EdgeInsets.only(top: 20, left: 10),
+                    child: Text(
+                      '${MaterialLocalizations.of(context).formatShortDate(DateTime.fromMillisecondsSinceEpoch(item['time']))}  ${_clock(item['time'])}',
+                      style: const TextStyle(color: muted, fontSize: 12),
+                    ),
+                  ),
+                  JobRow(board, item['id']),
+                ],
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class JobDetails extends StatefulWidget {
+  const JobDetails(this.api, this.id, {super.key});
+  final Api api;
+  final String id;
+  @override
+  State<JobDetails> createState() => _JobDetailsState();
+}
+
+class _JobDetailsState extends State<JobDetails> {
+  Timer? timer;
+  Json? data;
+  bool error = false;
+  int generation = 0;
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  @override
+  void dispose() {
+    timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> load({bool cancel = false}) async {
+    timer?.cancel();
+    final current = ++generation;
+    try {
+      final next = await widget.api.post('/tasks', {
+        'op': cancel ? 'cancel' : 'get',
+        'id': widget.id,
+      });
+      if (!mounted || current != generation) return;
+      setState(() {
+        data = next;
+        error = false;
+      });
+      if (next['status'] == 'running') {
+        timer = Timer(const Duration(seconds: 3), load);
+      }
+    } catch (_) {
+      if (mounted && current == generation) setState(() => error = true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final entries = (data?['entries'] as List? ?? []).cast<Json>();
+    final active = data?['status'] == 'running';
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(data == null ? '작업 기록' : jobStatus(data!)),
+        actions: [
+          if (active)
+            TextButton(
+              onPressed: () => load(cancel: true),
+              child: const Text(
+                '중단',
+                style: TextStyle(color: Colors.redAccent),
+              ),
+            ),
+        ],
+      ),
+      body: SafeArea(
+        child: RefreshIndicator(
+          onRefresh: load,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(18, 10, 18, 32),
+            children: [
+              if (error)
+                TextButton(onPressed: load, child: const Text('기록을 다시 불러오기')),
+              if (!error && data == null)
+                const Center(child: CircularProgressIndicator()),
+              if (data != null)
+                Center(
+                  child: Text(
+                    '${_clock(data!['time'])} 시작  ·  도구 ${entries.where((e) => e['kind'] == 'tool').length}회',
+                    style: const TextStyle(color: muted, fontSize: 13),
+                  ),
+                ),
+              for (final (i, e) in entries.indexed) ...[
+                if (e['kind'] == 'user') message(context, e['message'], true),
+                if (e['kind'] == 'tool')
+                  JobStep(
+                    e,
+                    i + 1 < entries.length && entries[i + 1]['kind'] == 'result'
+                        ? entries[i + 1]
+                        : null,
+                    active: active,
+                  ),
+                if (e['kind'] == 'answer' ||
+                    e['kind'] == 'error' ||
+                    e['kind'] == 'stop') ...[
+                  if ((e['summary'] ?? '').isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 18),
+                      child: Text(
+                        e['summary'],
+                        style: const TextStyle(color: muted, fontSize: 13),
+                      ),
+                    ),
+                  message(context, e['message'], false),
+                ],
+              ],
+              if (active)
+                const Padding(
+                  padding: EdgeInsets.only(top: 20),
+                  child: LinearProgressIndicator(minHeight: 2, color: lilac),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class JobStep extends StatelessWidget {
+  const JobStep(this.event, this.result, {required this.active, super.key});
+  final Json event;
+  final Json? result;
+  final bool active;
+  @override
+  Widget build(BuildContext context) {
+    final name = toolLabels[event['tool']] ?? '도구';
+    final waiting = result == null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 22, 4, 10),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Icon(CupertinoIcons.sparkles, color: lilac, size: 17),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  event['summary'] ?? '',
+                  style: const TextStyle(
+                    color: lilac,
+                    fontSize: 14,
+                    height: 1.4,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Material(
+          color: surface,
+          borderRadius: BorderRadius.circular(18),
+          clipBehavior: Clip.antiAlias,
+          child: ExpansionTile(
+            shape: const Border(),
+            collapsedShape: const Border(),
+            enabled: !waiting,
+            leading: Icon(
+              event['tool'] == 'shell'
+                  ? Icons.terminal
+                  : event['tool'] == 'browser'
+                  ? CupertinoIcons.globe
+                  : CupertinoIcons.search,
+              color: Colors.white,
+              size: 20,
+            ),
+            title: Text(
+              '$name  ·  ${waiting
+                  ? (active ? '진행 중' : '중단')
+                  : result?['failed'] == true
+                  ? '오류'
+                  : '결과'}',
+              style: bold,
+            ),
+            subtitle: Text(
+              event['input'],
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: muted, fontSize: 12),
+            ),
+            childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Divider(color: Colors.white12),
+              SelectableText(
+                event['input'],
+                style: const TextStyle(color: lilac, fontSize: 13),
+              ),
+              const SizedBox(height: 8),
+              SelectableText(
+                result?['output'] ?? '',
+                style: const TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 13,
+                  height: 1.45,
+                ),
+              ),
+            ],
+          ),
+        ),
+        if ((event['message'] ?? '').isNotEmpty)
+          message(context, event['message'], false),
+      ],
+    );
+  }
+}
