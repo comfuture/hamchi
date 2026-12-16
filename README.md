@@ -41,9 +41,20 @@ flutter run --dart-define=WORKER=your-worker.example.com
 
 ## 인스턴트 셸과 백그라운드 작업
 
+수동 셸과 자동 작업에서 Python 3.14.11, uv 0.11.19, curl 8.23.0을 바로 사용할 수 있습니다. 게스트는 64MiB 메모리와 압축 스왑을 사용합니다. 간단한 계산은 Python으로 직접 실행합니다.
+
+```sh
+python3 -c 'from statistics import median; print(median([11, 7, 8, 13, 4]))'
+uv run --no-project --with python-dateutil python -c 'from dateutil.parser import isoparse; print(isoparse("2026-12-16").date())'
+```
+
+uv는 요청 시 PyPI에서 호환되는 wheel을 다운로드합니다. 소스 빌드와 별도 Python 다운로드는 기본적으로 꺼져 있습니다. 자동 명령 실행은 45초로 제한됩니다. 큰 패키지보다 표준 라이브러리와 작은 패키지가 적합합니다.
+
+공개 IPv4 주소의 TCP 80·443 포트로 접속할 수 있습니다. 게스트당 동시 연결은 최대 4개입니다. 사설망과 예약 주소는 차단합니다. [Cloudflare의 TCP 소켓 제한](https://developers.cloudflare.com/workers/runtime-apis/tcp-sockets/#considerations)으로 일부 사이트에는 직접 연결할 수 없습니다. 셸에 입력한 명령과 설치한 패키지는 외부로 데이터를 보낼 수 있으므로 비밀값을 입력하지 마세요.
+
 - 도구 → 인스턴트 셸에서 Alpine Linux 터미널을 엽니다. 설치마다 두 탭이 임시 파일을 공유합니다. 채팅으로 돌아와도 연결이 유지됩니다. 5분 동안 입력이 없거나 20분이 지나면 연결이 종료됩니다. 마지막 셸이 닫히면 임시 파일도 사라집니다. 키보드 버튼으로 한 줄 명령을 입력할 수도 있습니다.
 - 햄치가 작업에 필요한 단계를 판단합니다. 여러 자료의 대조, 조회 뒤 계산, 반복 검증은 [Cloudflare Workflows](https://developers.cloudflare.com/workflows/)에서 진행합니다. 채팅에서 작업 행을 누르거나 도구 → 작업 기록을 열면 단계별 목적과 진행 메시지, 도구 입력과 결과, 최종 답변이 보입니다. 실행 중에는 중단할 수 있습니다. 앱이 닫혀도 서버에서 계속 진행합니다.
-- 작업은 공개 페이지 읽기, 웹 검색, 네트워크 없는 일회용 Alpine 셸을 사용합니다. 셸 명령 간 파일은 유지되지 않습니다. 수동 셸 사용 중에는 자동 셸이 최대 165초까지 기다립니다. 자동화는 브라우저 로그인과 사용자 셸의 파일에 접근하지 않습니다. 작업당 도구 24회, 도구 결과당 최대 4,000자입니다. 모델의 단계 설명은 사용자에게 보여 주기 위한 요약입니다.
+- 작업은 공개 페이지 읽기, 웹 검색, 일회용 Alpine 셸을 사용합니다. 셸 명령 간 파일은 유지되지 않습니다. 수동 셸 사용 중에는 자동 셸이 최대 165초까지 기다립니다. 자동화는 브라우저 로그인과 사용자 셸의 파일에 접근하지 않습니다. 작업당 도구 24회, 도구 결과당 최대 4,000자입니다. 모델의 단계 설명은 사용자에게 보여 주기 위한 요약입니다.
 - [computerplease](https://github.com/comfuture/computerplease/tree/10ae70012b22a7c70d766938927dec10548b3c9f)의 커널 운용과 타이머 처리를 참고했습니다. [라이선스](docs/licenses/computerplease.txt). 배포 빌드에서 고정된 unkernel 릴리스의 기본 Alpine 이미지를 내려받아 SHA-256을 확인합니다. 별도 SSH 서버는 필요 없습니다.
 
 ### Android 작업 알림 구성
@@ -74,7 +85,7 @@ API 커넥터에는 계정 조회용 GET 주소, MCP에는 HTTPS 서버 주소�
 
 ## Worker 운영과 기기 등록
 
-Worker 한 개에 Workers AI, Browser Run, SQLite Durable Objects, Workflows, 정적 에셋을 바인딩합니다. Node.js 24 환경에서 검증했습니다. 기본 AI Gateway에서 OpenAI 호출이 가능해야 하며 서비스 비용이 발생할 수 있습니다. 신규 환경에서는 `worker/wrangler.jsonc`의 Worker 이름을 본인 환경에 맞게 바꾸세요.
+Worker 한 개에 Workers AI, Browser Run, SQLite Durable Objects, Workflows, 정적 에셋을 바인딩합니다. Node.js 24 환경에서 검증했습니다. 최초 빌드에는 linux/arm64 컨테이너를 실행할 수 있는 Docker가 필요합니다. `worker/build-python.sh`가 별도 읽기 전용 디스크를 만들고 `prepare-shell.mjs`가 이미지와 각 조각의 SHA-256을 `python-image.json`과 비교합니다. 이미 검증된 에셋이 있으면 Docker 빌드를 생략합니다. 설치별 셸 Durable Object는 도구 디스크만 SQLite에 캐시하고 마지막 시작 후 7일이 지나면 캐시 테이블을 삭제합니다. 기본 AI Gateway에서 OpenAI 호출이 가능해야 하며 서비스 비용이 발생할 수 있습니다. 신규 환경에서는 `worker/wrangler.jsonc`의 Worker 이름을 본인 환경에 맞게 바꾸세요.
 
 ```sh
 cd worker

@@ -79,3 +79,34 @@ test("a collapsed browser step must still account for dependent work", () => {
     "answer",
   );
 });
+
+test("task planner knows networked Python capabilities and per-command isolation", async () => {
+  let prompt;
+  await decide(
+    {
+      AI: {
+        run: async (_, req) => {
+          prompt = req.messages[0].content;
+          return {
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    tool: "shell",
+                    input: "python3 -c 'print(42)'",
+                  }),
+                },
+              },
+            ],
+          };
+        },
+      },
+    },
+    [{ message: "계산해 줘" }],
+    false,
+  );
+  assert.match(prompt, /python3 -c/);
+  assert.match(prompt, /uv run --no-project --with/);
+  assert.match(prompt, /공개 웹 HTTP·HTTPS/);
+  assert.match(prompt, /명령마다 파일이 초기화/);
+});
