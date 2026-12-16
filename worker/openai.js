@@ -18,8 +18,15 @@ export async function respond(env, input, options = {}) {
   });
   if (result.status !== "completed" || !Array.isArray(result.output))
     throw Error("Incomplete response");
-  const text = result.output
-    .flatMap((item) => item.content ?? [])
+  // Terra may send a progress message before the actual structured answer.
+  // Only concatenate text parts within the final message, never across phases.
+  const answer =
+    result.output.findLast((item) => item.phase === "final_answer") ??
+    result.output.findLast(
+      (item) =>
+        !item.phase && item.content?.some((p) => p.type === "output_text"),
+    );
+  const text = (answer?.content ?? [])
     .filter((part) => part.type === "output_text")
     .map((part) => part.text)
     .join("");

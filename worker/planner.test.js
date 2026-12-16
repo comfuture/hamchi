@@ -122,3 +122,43 @@ test("task planning keeps the chosen source language in the action and history",
   );
   assert.equal(action.lang, "ja");
 });
+
+test("progress text cannot corrupt a structured action after a failed tool", async () => {
+  for (const phase of ["final_answer", undefined]) {
+    const env = model("");
+    const part = (text) => ({ type: "output_text", text });
+    env.AI.gateway = () => ({
+      run: async () =>
+        Response.json({
+          status: "completed",
+          output: [
+            {
+              type: "message",
+              phase: "commentary",
+              content: [part("공식 자료에서 확인하겠습니다.")],
+            },
+            { type: "reasoning", content: [] },
+            {
+              type: "message",
+              phase,
+              content: [
+                part('{"tool":"shell",'),
+                part('"input":"python3 -V"}'),
+              ],
+            },
+          ],
+        }),
+    });
+    const action = await decide(
+      env,
+      [
+        { message: "전기요금 비교" },
+        { kind: "tool", tool: "browser", input: "https://example.com" },
+        { kind: "result", tool: "browser", failed: true, output: "시간 초과" },
+      ],
+      false,
+    );
+    assert.equal(action.tool, "shell");
+    assert.equal(action.input, "python3 -V");
+  }
+});
