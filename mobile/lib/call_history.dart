@@ -60,6 +60,8 @@ class CallSession {
     if (e['transcript'] is String) turn['content'] = e['transcript'];
   }
 
+  void discard(String itemId) => _items.remove(itemId);
+
   void finish() {
     _finished = true;
     elapsed.stop();

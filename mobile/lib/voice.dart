@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'api.dart';
 import 'call_history.dart';
 import 'call_cues.dart';
+import 'voice_turns.dart';
 
 class Call {
   Call(this.api, this.status, this.session);
@@ -19,23 +20,31 @@ class Call {
   final cues = CallCues();
   Timer? timer, connectTimer;
 
+  final turns = VoiceTurns();
+  bool manualTurns = false;
+  Future<void> _outbox = Future<void>.value();
+
+  Future<void> _send(List<Json> events) {
+    return _outbox = _outbox
+        .then((_) async {
+          for (final event in events) {
+            if (closed) return;
+            await channel!.send(RTCDataChannelMessage(jsonEncode(event)));
+          }
+        })
+        .catchError((_) {
+          if (!closed) {
+            close();
+            status('연결이 끊어졌어요');
+          }
+        });
+  }
+
   Future<void> _greet() async {
-    if (closed) return;
-    try {
-      await channel!.send(
-        RTCDataChannelMessage(
-          jsonEncode({
-            'type': 'response.create',
-            'response': {
-              'instructions':
-                  '밝고 다정한 한국어로 “안녕하세요, 햄치예요! 무엇을 도와드릴까요?”라고 한 번만 짧게 인사한 뒤 사용자의 말을 기다려 주세요.',
-            },
-          }),
-        ),
-      );
-    } catch (_) {
-      if (!closed) status('듣고 있어요');
-    }
+    const greeting =
+        '밝고 다정한 한국어로 “안녕하세요, 햄치예요! 무엇을 도와드릴까요?”라고 한 번만 짧게 인사한 뒤 사용자의 말을 기다려 주세요.';
+    final event = turns.greet(greeting);
+    if (!closed && event != null) await _send([event]);
   }
 
   Future<void> start() async {
@@ -82,6 +91,16 @@ class Call {
     channel!.onMessage = (m) {
       if (closed) return;
       final event = jsonDecode(m.text);
+      final id = event['item_id'] ?? event['item']?['id'];
+      if (manualTurns) {
+        final events = turns.receive(event);
+        if (events.isNotEmpty) unawaited(_send(events));
+        if (id is String && turns.ignored.contains(id)) {
+          session.discard(id);
+          if (!turns.speaking && !turns.listening) status('듣고 있어요');
+          return;
+        }
+      }
       session.record(event);
       switch (event['type']) {
         case 'session.created':
@@ -94,16 +113,24 @@ class Call {
           break;
         case 'input_audio_buffer.speech_started':
           cues.speechStarted();
-          status('말씀하세요');
+          if (!manualTurns || !turns.speaking) status('말씀하세요');
           break;
         case 'input_audio_buffer.speech_stopped':
-          status('생각하는 중');
+          if (!manualTurns || !turns.speaking) status('생각하는 중');
           break;
+        case 'conversation.item.input_audio_transcription.completed':
+          if (manualTurns && !turns.listening) status('생각하는 중');
+        case 'output_audio_buffer.started':
         case 'response.output_audio_transcript.delta':
           status('햄치가 말하는 중');
           break;
         case 'output_audio_buffer.stopped':
-          status('듣고 있어요');
+          if (!manualTurns || !turns.speaking) status('듣고 있어요');
+          break;
+        case 'response.done':
+          if (manualTurns && !turns.speaking && !turns.listening) {
+            status('듣고 있어요');
+          }
           break;
         case 'error':
           status('음성 처리 오류');
@@ -122,10 +149,12 @@ class Call {
     await peer.setLocalDescription(offer);
     if (closed) return;
     final key = await api.post('/voice', {
+      'turnPolicy': 'transcript-v1',
       'voice': api.memory.voice,
       'instructions': api.memory.instructions,
     });
     if (closed) return;
+    manualTurns = key['manualTurns'] == true;
     final r = await http
         .post(
           Uri.https('api.openai.com', '/v1/realtime/calls'),
