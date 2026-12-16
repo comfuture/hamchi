@@ -137,6 +137,7 @@ export function browse(env, vault, ctx) {
   async function point(x, y, click = true) {
     send({ x, y, status: click ? "클릭" : "포인터 이동" });
     await page.mouse.move(x, y, { steps: 5 });
+    if (automatic) await wait(210);
     if (click) {
       send({ x, y, click: true });
       await page.mouse.click(x, y);
@@ -157,8 +158,14 @@ export function browse(env, vault, ctx) {
       };
       await center(field);
       send({ status: "검색어 입력 중" });
-      for (const letter of q.slice(0, 160))
-        await page.keyboard.type(letter, { delay: 45 });
+      const letters = Array.from(q).slice(0, 160);
+      const step = Math.max(1, Math.ceil(letters.length / 6));
+      for (let i = 0; i < letters.length; i += step) {
+        await page.keyboard.type(letters.slice(i, i + step).join(""), {
+          delay: 32,
+        });
+        await frame();
+      }
       await frame();
       await Promise.all([
         page.waitForNavigation({
@@ -167,13 +174,45 @@ export function browse(env, vault, ctx) {
         }),
         center(button),
       ]);
-      await wait(1000);
+      await wait(850);
+    }
+    // Follow the best matching article on a Wikipedia search results page.
+    if (
+      site === "wiki" &&
+      new URL(page.url()).hostname === "ko.wikipedia.org"
+    ) {
+      const link = await page.$(".mw-search-result-heading a");
+      if (link) {
+        await link.evaluate((a) => a.scrollIntoView({ block: "center" }));
+        const box = await link.boundingBox();
+        if (box) {
+          await frame();
+          await wait(450);
+          await Promise.all([
+            page
+              .waitForNavigation({
+                waitUntil: "domcontentloaded",
+                timeout: 11000,
+              })
+              .catch(() => {}),
+            point(box.x + box.width / 2, box.y + box.height / 2),
+          ]);
+          await wait(450);
+        }
+      }
     }
     await frame();
     const observation = await page.evaluate(
-      () => document.title + "\n" + document.body.innerText.slice(0, 4500),
+      () =>
+        document.title +
+        "\n" +
+        (document.querySelector("main") || document.body).innerText.slice(
+          0,
+          4500,
+        ),
     );
     send({ observation, status: "검색 완료" });
+    automatic = false;
   }
   async function run(m) {
     if (!browser) {
