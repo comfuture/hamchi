@@ -124,8 +124,9 @@ test("voice preset and instructions are scoped to each new session", async () =>
     sessions.map((s) => s.audio.output.voice),
     ["shimmer", "cedar", "shimmer"],
   );
-  assert.match(sessions[1].instructions, /존댓말로/);
-  assert.doesNotMatch(sessions[2].instructions, /존댓말로/);
+  for (const s of sessions) assert.match(s.instructions, /맞장구.*반존대/);
+  assert.match(sessions[1].instructions, /우선해.\n존댓말로/);
+  assert.doesNotMatch(sessions[2].instructions, /우선해.\n존댓말로/);
 });
 test("memory is data, extraction is bounded and tools are absent", async () => {
   const calls = [];
@@ -166,6 +167,7 @@ test("memory is data, extraction is bounded and tools are absent", async () => {
   });
   const { messages } = calls[1].input;
   assert.match(messages[0].content, /한국어로/);
+  assert.match(messages[0].content, /맞장구.*반존대/);
   assert.equal(messages.find((m) => m.content.includes("서울숲")).role, "user");
   assert.equal(messages.at(-1).content, "어디였지?");
 });
