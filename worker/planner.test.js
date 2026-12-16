@@ -162,3 +162,38 @@ test("progress text cannot corrupt a structured action after a failed tool", asy
     assert.equal(action.input, "python3 -V");
   }
 });
+
+test("after repeated failures the planner keeps evidence and reserves a final answer", async () => {
+  const entries = [
+    { message: "자료로 계산" },
+    { kind: "result", tool: "search", output: "x".repeat(560) + "원문 수치" },
+    ...Array.from({ length: 7 }, () => [
+      { kind: "tool", tool: "browser", input: "https://example.org" },
+      { kind: "result", tool: "browser", failed: true, output: "시간 초과" },
+    ]).flat(),
+  ];
+  for (const final of [false, true]) {
+    const response = model(
+      '{"tool":"finish","input":"","lang":"","summary":"","message":"부분 합계"}',
+      (req) => {
+        const fmt = req.text.format;
+        assert.equal(fmt.type, "json_schema");
+        assert.equal(fmt.strict, true);
+        assert.deepEqual(
+          fmt.schema.required,
+          Object.keys(fmt.schema.properties),
+        );
+        if (final)
+          assert.deepEqual(fmt.schema.properties.tool.enum, ["finish"]);
+        else assert.match(req.input[0].content, /최근 세 단계/);
+        const ctx = JSON.parse(req.input[1].content);
+        assert.match(ctx.history[0].output, /원문 수치/);
+        assert.equal(ctx.remainingSteps, 16);
+      },
+    );
+    assert.equal((await decide(response, entries, final)).message, "부분 합계");
+  }
+  await assert.rejects(decide(model("private text"), entries, false), {
+    message: "Invalid task response format",
+  });
+});
