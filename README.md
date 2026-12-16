@@ -83,13 +83,33 @@ HTTPS 페이지에서 로그인, 비밀번호, API 키 또는 토큰 입력란�
 - 승인 시점에 문서와 입력란, 제출 주소를 다시 확인합니다. 같은 출처의 POST 폼에 명확한 로그인 또는 인증 버튼이 하나인 경우에만 요청을 제출합니다. 그 밖의 지원하는 입력란은 값을 채우고 사용자가 직접 이어갑니다. 성공 여부와 추가 인증은 브라우저에서 확인하세요. GET 폼, 다른 출처로 제출하는 폼, iframe 내부, 일회용 인증 코드 및 새 비밀번호에는 자동 저장을 제안하지 않습니다.
 - 보호된 탭은 채팅 및 통화의 화면 미리보기와 모델용 본문 읽기를 중단합니다. 로그인 후에도 탭에서 직접 탐색할 수 있습니다. 브라우저의 자물쇠 버튼으로 금고 항목을 관리하거나 로그인 세션을 별도로 저장할 수 있습니다.
 
-API 커넥터에는 계정 조회용 GET 주소, MCP에는 HTTPS 서버 주소와 Bearer 토큰을 저장합니다. 목록에서 탭하면 해당 주소로 API 요청이나 MCP 초기화 요청을 보냅니다. 리디렉션을 따라가지 않습니다. 응답 확인만 지원하며 OAuth, MCP 도구 자동 실행과 개인 계정 작업은 지원하지 않습니다.
+| 커넥터 검색 | 코레일 보안 입력 | 외부 스킬 검색 |
+| --- | --- | --- |
+| <img src="docs/screenshots/connectors.png" width="235" alt="서비스 카탈로그"> | <img src="docs/screenshots/korail.png" width="235" alt="회원번호, 이메일, 휴대폰 번호로 로그인 정보 저장"> | <img src="docs/screenshots/skill-search.png" width="235" alt="출처를 표시하는 스킬 검색 결과"> |
+
+**커넥터**에서 서비스를 선택하면 해당 계정에 필요한 입력란이 바로 열립니다. [코레일](https://www.korail.com/intro/login)과 [SRT](https://etk.srail.kr/cmc/01/selectLoginForm.do)는 회원번호, 이메일, 휴대폰 번호 중 하나를 선택합니다. 같은 서비스와 방식을 다시 저장하면 이전 값을 교체합니다. [Linear](https://linear.app/docs/login-methods)처럼 이메일로 인증하는 방식은 이메일만 저장합니다. 일회용 코드와 기기 승인은 사이트에서 직접 처리합니다. 개인 인증서가 필요한 국민건강보험은 안내만 제공합니다.
+
+로그인 정보를 저장한 뒤 실제 사이트에서 로그인할 때 해당 출처의 보안 입력 카드나 자물쇠 메뉴로 사용합니다. 사이트가 다른 도메인으로 이동하면 입력이 제한됩니다. 저장만으로 로그인 성공 여부는 확인할 수 없습니다. 네이버, 카카오, GitHub, GitLab, Notion, Slack은 기존 액세스 토큰으로도 연결할 수 있으며 저장 전에 지정된 서비스에서 확인합니다.
+
+**직접 추가**에서는 사이트 로그인, 계정 조회용 HTTPS API와 MCP를 등록합니다. API와 MCP는 Bearer 토큰 또는 인증 없이 연결할 수 있으며 응답 확인이나 MCP 초기화를 거칩니다. 리디렉션은 따라가지 않습니다. OAuth 발급과 갱신, 임의의 MCP 도구 실행은 지원하지 않습니다.
+
+연결 이름, 주소, 유형, 인증 방식과 참조 ID는 설치별 D1 레코드입니다. 아이디, 이메일, 비밀번호, 토큰은 해당 설치의 Cloud Vault에서 암호화합니다. 이름과 주소에는 민감한 값을 넣지 마세요. 기존 연결은 처음 조회할 때 같은 ID로 이전하고 읽기 검증 후 이전 암호문을 지웁니다.
 
 단순 방문, 일반 저장값, 쿠키만 담은 세션은 커넥터에 포함되지 않습니다. 로그인 세션 저장은 현재 호스트의 쿠키와 localStorage를 별도로 보관합니다. 상위 도메인 쿠키, 파티션 쿠키, IndexedDB, 복수 도메인 SSO와 기기 인증은 복원할 수 없습니다. 저장된 값은 입력한 페이지에서 읽을 수 있고 화면에 표시될 수 있습니다.
 
+## 채팅 추천과 스킬
+
+입력창에서 `@`는 커넥터와 활성 스킬을, `/`는 스킬만 보여 줍니다. 이름의 처음 두 글자만 입력해도 추천합니다. 추천용 목록을 받아 기기에서 필터링합니다. 서비스 이름을 누르면 대화에 이름이 들어가고, 옆의 **+ 연결**을 누르면 보안 입력폼이 열립니다. 이름을 입력하는 것만으로 서비스에 인증 정보를 보내지 않습니다.
+
+- `PDF 스킬 찾아줘` 또는 `/skills search pdf`로 [skills.sh](https://skills.sh/)에서 검색합니다. 공개 키워드만 사용하세요. 공개 GitHub의 SKILL.md 주소로도 가져올 수 있습니다.
+- `여행 경비를 비교하는 스킬 만들어 주세요` 또는 `/skills create ...`로 초안을 만듭니다. [Agent Skills 사양](https://agentskills.io/specification)에 따라 YAML과 본문, 이름과 디렉터리 일치 여부를 검사합니다. 최대 32,000자의 SKILL.md만 설치합니다. 함께 제공되는 파일과 스크립트는 설치하지 않으며 allowed-tools로 권한을 부여하지 않습니다.
+- 외부 원문과 생성된 초안은 검토 후 저장합니다. **자동 적용**은 관련된 일반 채팅과 장기 작업에서 스킬을 선택합니다. **커넥터로 표시**만 켜면 `@이름`으로 지정할 수 있습니다. 두 옵션을 모두 끄면 사용하지 않습니다.
+- `/skills`로 관리 화면을 열거나 `/skills improve 이름 개선할 내용`으로 수정안을 만듭니다. 현재 버전의 최근 작업 5건에서 도구별 오류를 확인해 다음 실행의 대안에 반영합니다. 지침 변경은 검토 후 저장하며 이전 5개 버전까지 복원할 수 있습니다.
+- 설치한 스킬과 이력, 실행 통계는 설치별 D1에 저장됩니다. 작업을 시작할 때 선택된 지침을 암호화된 작업 로그에 고정합니다. 스킬 작성이나 실행 시 모델에 필요한 지침이 전달되므로 비밀값을 포함하지 마세요.
+
 ## Worker 운영과 기기 등록
 
-Worker 한 개에 Workers AI, Browser Run, SQLite Durable Objects, Workflows, 정적 에셋을 바인딩합니다. Node.js 24 환경에서 검증했습니다. 최초 빌드에는 linux/arm64 컨테이너를 실행할 수 있는 Docker가 필요합니다. `worker/build-python.sh`가 별도 읽기 전용 디스크를 만들고 `prepare-shell.mjs`가 이미지와 각 조각의 SHA-256을 `python-image.json`과 비교합니다. 이미 검증된 에셋이 있으면 Docker 빌드를 생략합니다. 설치별 셸 Durable Object는 도구 디스크만 SQLite에 캐시하고 마지막 시작 후 7일이 지나면 캐시 테이블을 삭제합니다. AI Gateway `default`의 Provider Keys에 OpenAI 키를 `default` 별칭으로 등록하세요. 모든 OpenAI 호출은 이 키를 지정하고 `cf-aig-no-wholesale: true`로 Unified Billing 전환을 차단합니다. 채팅, 검색 요약, 메모리, 장기 작업 및 통화 중 도구 판단은 `gpt-6.1-terra`, 음성은 `gpt-live-1.1`을 사용합니다. 신규 환경에서는 `worker/wrangler.jsonc`의 Worker 이름을 본인 환경에 맞게 바꾸세요.
+Worker 한 개에 Workers AI, Browser Run, D1, SQLite Durable Objects, Workflows, 정적 에셋을 바인딩합니다. Node.js 24 환경에서 검증했습니다. 최초 빌드에는 linux/arm64 컨테이너를 실행할 수 있는 Docker가 필요합니다. `worker/build-python.sh`가 별도 읽기 전용 디스크를 만들고 `prepare-shell.mjs`가 이미지와 각 조각의 SHA-256을 `python-image.json`과 비교합니다. 이미 검증된 에셋이 있으면 Docker 빌드를 생략합니다. 설치별 셸 Durable Object는 도구 디스크만 SQLite에 캐시하고 마지막 시작 후 7일이 지나면 캐시 테이블을 삭제합니다. AI Gateway `default`의 Provider Keys에 OpenAI 키를 `default` 별칭으로 등록하세요. 모든 OpenAI 호출은 이 키를 지정하고 `cf-aig-no-wholesale: true`로 Unified Billing 전환을 차단합니다. 채팅, 검색 요약, 메모리, 장기 작업 및 통화 중 도구 판단은 `gpt-6.1-terra`, 음성은 `gpt-live-1.1`을 사용합니다. 신규 환경에서는 `worker/wrangler.jsonc`의 Worker 이름을 본인 환경에 맞게 바꾸세요.
 
 공개 검색에는 [DeepSeek 독립 검색 API](https://api-docs.deepseek.com/guides/search/)를 사용합니다. AI Gateway `default`의 Provider Keys에 DeepSeek 키를 `hamchi` 별칭으로 등록하세요. Worker가 저장된 키로 `v1/tools/search`를 호출합니다. 검색어와 언어 조건만 전달하고 채팅 이력과 사용자 설정을 보내지 않습니다. DeepSeek 호출은 자체 계정 잔액을 사용하며 오류나 빈 결과에 다른 유료 검색을 반복하지 않습니다.
 
@@ -102,6 +122,9 @@ Worker 한 개에 Workers AI, Browser Run, SQLite Durable Objects, Workflows, �
 cd worker
 npm ci
 npx wrangler whoami
+# 새 환경은 npx wrangler d1 create hamchi-registry --location apac 로 생성한 뒤
+# wrangler.jsonc의 REGISTRY 바인딩에 해당 D1 ID를 지정합니다.
+npx wrangler d1 migrations apply hamchi-registry --remote
 npm test
 npx wrangler deploy
 npx wrangler secret list
@@ -133,7 +156,7 @@ npx wrangler secret list
 
 최근 메시지 80개는 기기 환경설정에 저장합니다. 일반 채팅은 최근 메시지 최대 16개와 필요한 요약, 사용자 지침을 AI Gateway를 통해 OpenAI에 전달합니다. 메모리 요약과 지침은 기기 환경설정에 평문으로 저장되며 요약할 때 필요한 대화가 모델에 전달됩니다. 비밀번호 등 민감한 값은 Cloud Vault에 보관하세요. 장기 작업 기록은 설치별 Durable Object에 암호화해 보관하며 작업 진행에 필요한 기록은 다시 모델에 제공합니다. 웹 검색은 모델이 정리한 검색 질문을, 자동 브라우저는 보호되지 않은 탭의 공개 본문 일부를 사용합니다. 저장한 인증 정보나 수동 브라우저 화면은 모델에 제공하지 않습니다. 통화 시작 시 앱이 서명한 WebRTC 연결 제안을 Worker가 OpenAI Live에 전달하고 SDP 응답만 앱에 돌려줍니다. 음성은 앱에서 OpenAI로 직접 전송됩니다. 이전 임시 키 방식의 앱은 통화 전에 업데이트해야 합니다.
 
-전체 기기가 공유하는 UTC 일일 한도는 채팅 요청 150회, 음성 키 20회, 브라우저 35회, Vault API 400회, 커넥터 120회, 메모리 정리 48회, 셸 60회, 작업 API 12,000회입니다. 새 장기 작업은 설치별 하루 10회입니다. 브라우저 결과 요약에는 채팅 요청이 한 번 더 필요합니다.
+전체 기기가 공유하는 UTC 일일 한도는 채팅 요청 150회, 음성 키 20회, 브라우저 35회, Vault API 400회, 커넥터 120회, 스킬 120회, 메모리 정리 48회, 셸 60회, 작업 API 12,000회입니다. 설치별로 추천 목록 조회는 하루 120회, 새 장기 작업은 하루 10회입니다. 스킬 초안 생성은 채팅 한도도 사용합니다. 브라우저 결과 요약에는 채팅 요청이 한 번 더 필요합니다.
 
 ## 검증
 
