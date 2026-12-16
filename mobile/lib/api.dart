@@ -59,15 +59,7 @@ class Api {
 
   Future<Json> post(String path, Json body) async {
     final uri = Uri.https(host, path);
-    var data = utf8.encode(jsonEncode(body));
-    // Stay within the Worker body limit even with Korean text and page data.
-    if (path == '/chat' && data.length > 48000) {
-      final recent = List.of(body['messages']);
-      while (recent.length > 1 && data.length > 48000) {
-        recent.removeAt(0);
-        data = utf8.encode(jsonEncode({...body, 'messages': recent}));
-      }
-    }
+    final data = utf8.encode(jsonEncode(body));
     final headers = await signer.headers('POST', uri, data);
     final response = await http
         .post(

@@ -42,11 +42,12 @@ void main() {
       {'role': 'user', 'content': 'old voice'},
       ...log(7),
     ];
+    messages.last['tokens'] = 258000;
     memory.schedule(messages);
     await Future<void>.delayed(Duration.zero);
     expect(requests, isNotEmpty);
     expect(jsonEncode(requests), isNot(contains('old voice')));
-    expect(memory.request(messages)['messages'].length, lessThan(14));
+    expect(memory.request(messages)['messages'].length, 0);
     expect(memory.recall('어디'), contains('설악산'));
     final later = DateTime.now().add(const Duration(days: 10));
     expect(memory.recall('안녕', now: later), isNot(contains('설악산')));
@@ -61,21 +62,58 @@ void main() {
     await same.setSummary('수정했어요');
     expect(same.recall('캠핑'), '요약 · 수정했어요');
   });
+  test(
+    'preserve a long window across restarts until 258K, without summing usage',
+    () async {
+      final messages = log(53);
+      messages.first['content'] = '가' * 8100;
+      for (final m in messages) {
+        if (m['role'] == 'assistant') m['tokens'] = 257999;
+      }
+      memory.schedule(messages);
+      await Future<void>.delayed(Duration.zero);
+      expect(requests, isEmpty);
+      memory.dispose();
+      memory = AgentMemory(prefs, 'first', extract);
+      final latest = log(54).sublist(28);
+      latest.last['tokens'] = 258000;
+      expect(memory.request(latest)['messages'].length, 108);
+      expect(memory.request(latest)['messages'].first['content'], '가' * 8100);
+      memory.schedule(latest);
+      await Future<void>.delayed(Duration.zero);
+      expect(requests.single['exchanges'].length, 54);
+      expect(memory.request(latest)['messages'], isEmpty);
+      expect(memory.request(latest)['memory'], contains('설악산'));
+    },
+  );
+  test(
+    'failed idle summary retains input and is retried after restart',
+    () async {
+      final messages = log(1);
+      messages.last['time'] = now - 360000;
+      memory.dispose();
+      memory = AgentMemory(prefs, 'first', (_) async => throw Exception());
+      memory.schedule(messages);
+      await Future<void>.delayed(Duration.zero);
+      expect(memory.retryPending, isTrue);
+      expect(memory.request(messages)['messages'].length, 2);
+      memory.dispose();
+      memory = AgentMemory(prefs, 'first', extract);
+      await memory.beforeTurn();
+      expect(requests.length, 1);
+      expect(memory.request(messages)['messages'], isEmpty);
+    },
+  );
   testWidgets('idle flush and sensitive data exclusion', (tester) async {
     final messages = log(2);
     messages.first['content'] = '비밀번호: hidden';
     messages.last['external'] = true;
     memory.schedule(messages);
     expect(requests, isEmpty);
-    await tester.pump(const Duration(minutes: 6));
-    // Simulated timer and DateTime do not advance together.
-    memory.dispose();
-    memory = AgentMemory(prefs, 'next', extract);
-    for (final m in messages) {
-      m['turn'] -= 3600000;
-    }
-    memory.schedule(messages);
-    await tester.pump();
+    await tester.pump(const Duration(minutes: 4));
+    expect(requests, isEmpty);
+    await tester.pump(const Duration(minutes: 1, seconds: 1));
+    expect(memory.request(messages)['messages'], isEmpty);
     expect(jsonEncode(requests), isNot(contains('hidden')));
     expect(requests.last['exchanges'].single['answer'], '');
   });

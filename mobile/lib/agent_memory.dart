@@ -23,10 +23,6 @@ final _secret = RegExp(
   r'비밀\s*번호|패스워드|인증\s*번호|일회용\s*코드|password|bearer\s|api[-_ ]?key|access[-_ ]?token|sk-[\w-]{12,}|\b\d{3,4}[- ]\d{4}[- ]\d{4}\b',
   caseSensitive: false,
 );
-final _salient = RegExp(
-  r'기억|결정|확정|정정|앞으로|다음부터|바꿀게|다른 얘기|오늘은 여기|remember|decided|from now on',
-  caseSensitive: false,
-);
 
 class AgentMemory extends ChangeNotifier {
   AgentMemory(this.prefs, String owner, this.extract)
@@ -38,7 +34,10 @@ class AgentMemory extends ChangeNotifier {
   final Future<Json> Function(Json) extract;
   late final Json _state;
   Timer? _timer;
-  bool _running = false;
+  static const tokenLimit = 258000;
+  Future<void>? _running;
+  late final _window =
+      (jsonDecode(prefs.getString('$key.window') ?? '[]') as List).cast<Json>();
   bool _closed = false;
   bool retryPending = false;
   int _revision = 0;
@@ -77,7 +76,7 @@ class AgentMemory extends ChangeNotifier {
       'edited': edited,
       'through': edited,
       'cut': edited,
-    });
+    }).then((_) => _prune());
   }
 
   // Keep an index of the last week. Older topics are recalled only by a match.
@@ -116,90 +115,111 @@ class AgentMemory extends ChangeNotifier {
     );
   }
 
-  // Only explicitly marked text exchanges qualify. Old versions mixed
-  // microphone transcripts and text in the same chat log.
-  Iterable<Json> _visible(List<Json> log) =>
-      log.where((m) => m['turn'] != null && m['turn'] > _cut);
+  // The scrollback is bounded separately. Only completed, marked text turns
+  // enter this per-install window. Old voice transcripts have no turn ID.
+  Future<void> _prune() async {
+    _window.removeWhere((m) => m['turn'] <= _cut);
+    await prefs.setString('$key.window', jsonEncode(_window));
+  }
+
+  List<Json> _combined(List<Json> log) {
+    final last = _window.isEmpty ? _cut : _window.last['turn'] as int;
+    return [
+      ..._window.where((m) => m['turn'] > _cut),
+      ...log.where(
+        (m) => m['turn'] != null && m['turn'] > last && m['turn'] > _cut,
+      ),
+    ];
+  }
+
   Json request(List<Json> log) {
-    final recent = <Json>[];
-    int budget = 8300;
-    for (final m in _visible(log).toList().reversed) {
-      final text = _clip(m['content'], 2800);
-      if (text.length > budget || recent.length == 16) break;
-      recent.add({'role': m['role'], 'content': text});
-      budget -= text.length;
-    }
+    final recent = _combined(log);
     final context = recall(
-      recent
+      recent.reversed
           .where((m) => m['role'] == 'user')
           .take(2)
           .map((m) => m['content'])
           .join(' '),
     );
     return {
-      'messages': recent.reversed.toList(),
+      'messages': [
+        for (final m in recent) {'role': m['role'], 'content': m['content']},
+      ],
       'instructions': instructions,
       if (context.isNotEmpty) 'memory': context,
     };
   }
 
-  List<Json> _pending(List<Json> log) {
-    final users = <int, String>{};
-    final result = <Json>[];
-    for (final m in log) {
-      final int? id = m['turn'];
-      if (id == null || id <= _through) continue;
-      if (m['role'] == 'user') {
-        users[id] = m['content'];
-      } else if (users.containsKey(id)) {
-        result.add({
-          'id': id,
-          'user': users[id],
-          'answer': m['external'] == true ? '' : m['content'],
-        });
-      }
+  // Check elapsed wall time again after a suspended app resumes. Don't start
+  // an idle compaction while a request is in flight.
+  Future<void> beforeTurn() async {
+    _timer?.cancel();
+    await _running;
+    if (_window.isNotEmpty && _due(_window.last) <= Duration.zero) {
+      await _compact();
     }
-    return result;
+  }
+
+  Duration _due(Json last) {
+    if ((last['tokens'] ?? 0) >= tokenLimit) return Duration.zero;
+    return DateTime.fromMillisecondsSinceEpoch(
+      last['time'] ?? last['turn'],
+    ).add(idle).difference(DateTime.now());
   }
 
   void schedule(List<Json> log) {
-    if (_closed || _running) return;
+    if (_closed) return;
     _timer?.cancel();
-    final pending = _pending(log);
-    if (pending.isEmpty) return;
-    final window = _visible(log).toList();
-    final full =
-        window.length >= 14 ||
-        window.fold<int>(0, (n, m) => n + (m['content'] as String).length) >=
-            6400;
-    final important = pending.any((t) => _salient.hasMatch(t['user']));
-    final wait = DateTime.fromMillisecondsSinceEpoch(
-      pending.last['id'],
-    ).add(idle).difference(DateTime.now());
-    if (full || important || pending.length >= 4 || wait <= Duration.zero) {
-      unawaited(_flush(log, pending, full));
+    final last = _window.isEmpty ? _cut : _window.last['turn'] as int;
+    Json? user;
+    for (final m in log) {
+      final int? id = m['turn'];
+      if (id == null || id <= last || id <= _cut) continue;
+      if (m['role'] == 'user') {
+        user = m;
+      } else if (m['role'] == 'assistant' && user?['turn'] == id) {
+        for (final item in [user!, m]) {
+          _window.add({
+            'turn': id,
+            'role': item['role'],
+            'content': item['content'],
+            'time': ?item['time'],
+            'tokens': ?item['tokens'],
+            'external': ?item['external'],
+          });
+        }
+        user = null;
+      }
+    }
+    if (_window.isEmpty) return;
+    if (_window.last['turn'] != last) unawaited(_prune());
+    final wait = _due(_window.last);
+    if (wait <= Duration.zero) {
+      unawaited(_compact());
     } else {
-      _timer = Timer(wait, () => schedule(log));
+      _timer = Timer(wait, _compact);
     }
   }
 
-  Future<void> _flush(List<Json> log, List<Json> pending, bool full) async {
-    _running = true;
+  Future<void> _compact() =>
+      _running ??= _flush().whenComplete(() => _running = null);
+
+  Future<void> _flush() async {
+    if (_closed || _window.isEmpty) return;
     final revision = _revision;
-    final batch = pending.take(6).toList();
+    final int last = _window.last['turn'];
     final exchanges = <Json>[];
-    int budget = 8500;
-    int last = 0;
-    for (final t in batch) {
-      final user = _clip(t['user'], 1800);
-      final reply = _clip(t['answer'], 900);
-      if (budget < user.length + reply.length) break;
-      last = t['id'];
-      if (_secret.hasMatch(t['user'])) continue;
-      budget -= user.length + reply.length;
+    for (int i = 0; i + 1 < _window.length; i += 2) {
+      final user = _window[i], reply = _window[i + 1];
+      if (user['turn'] <= _through || _secret.hasMatch(user['content'])) {
+        continue;
+      }
       exchanges.add({
-        'user': user,
-        'answer': _secret.hasMatch(reply) ? '' : reply,
+        'user': user['content'],
+        'answer':
+            reply['external'] == true || _secret.hasMatch(reply['content'])
+            ? ''
+            : reply['content'],
       });
     }
     try {
@@ -221,23 +241,18 @@ class AgentMemory extends ChangeNotifier {
           'time': DateTime.now().millisecondsSinceEpoch,
         });
       }
-      final ids = _visible(
-        log,
-      ).where((m) => m['role'] == 'user' && m['turn'] <= last).toList();
       final String next = result['summary'];
       retryPending = false;
       await _save({
         'summary': _secret.hasMatch(next) ? summary : next,
         'threads': merged.take(48).toList(),
         'through': last,
-        if (full && ids.length > 2) 'cut': ids[ids.length - 3]['turn'],
+        'cut': last,
       });
+      await _prune();
     } catch (_) {
       retryPending = true;
       if (!_closed) notifyListeners();
-    } finally {
-      _running = false;
-      if (!_closed && !retryPending) schedule(log);
     }
   }
 

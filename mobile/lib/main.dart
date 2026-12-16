@@ -104,6 +104,7 @@ class _ChatState extends State<Chat> {
     String text, {
     List? sources,
     int? turn,
+    int? tokens,
     bool external = false,
   }) {
     if (!mounted || text.trim().isEmpty) return;
@@ -112,6 +113,7 @@ class _ChatState extends State<Chat> {
       'content': text,
       'sources': ?sources,
       'turn': ?turn,
+      'tokens': ?tokens,
       if (external) 'external': true,
       'time': DateTime.now().millisecondsSinceEpoch,
     });
@@ -151,6 +153,8 @@ class _ChatState extends State<Chat> {
     final turn = DateTime.now().millisecondsSinceEpoch;
     add(true, text.trim(), turn: turn);
     try {
+      await api.memory.beforeTurn();
+      if (!mounted) return;
       final body = {...api.memory.request(messages), 'agent': true};
       var res = await api.post('/chat', body);
       if (!mounted) return;
@@ -186,15 +190,18 @@ class _ChatState extends State<Chat> {
         res['text'],
         sources: res['sources'],
         turn: res['mode'] == 'error' ? null : turn,
+        tokens: res['contextTokens'],
         external: res['mode'] != 'answer',
       );
-      api.memory.schedule(messages);
     } on DeviceDenied {
       add(false, '등록된 기기만 사용할 수 있어요. 햄치 프로필에서 기기 공개키를 복사해 등록해 주세요.');
     } catch (_) {
       add(false, '연결하지 못했어요. 잠시 후 다시 보내 주세요.');
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted) {
+        api.memory.schedule(messages);
+        setState(() => busy = false);
+      }
     }
   }
 
