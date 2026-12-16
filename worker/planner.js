@@ -1,3 +1,4 @@
+import { skillGuard } from "./skill-chat.js";
 import { searchLanguage } from "./search.js";
 import { respond } from "./openai.js";
 import { politeSpeech, tableGuidance } from "./ai.js";
@@ -95,7 +96,11 @@ export async function decide(env, entries, final, skipSearch = false) {
     [
       {
         role: "system",
-        content: prompt + tableGuidance(first.tableColumns) + guidance,
+        content:
+          prompt +
+          tableGuidance(first.tableColumns) +
+          guidance +
+          (first.skill ? skillGuard : ""),
       },
       {
         role: "user",
@@ -103,6 +108,7 @@ export async function decide(env, entries, final, skipSearch = false) {
           goal: first.goal,
           request: first.message,
           preferences: first.instructions,
+          skill: first.skill,
           history: context,
           remainingSteps,
           remainingSearches: budget.left,

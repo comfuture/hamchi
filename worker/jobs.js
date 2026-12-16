@@ -1,3 +1,4 @@
+import { trackSkillRun } from "./skill-chat.js";
 import { sendCompletion, waitForRegistration } from "./fcm.js";
 import { WorkflowEntrypoint } from "cloudflare:workers";
 import { decide, maxSteps } from "./planner.js";
@@ -16,6 +17,7 @@ export async function startJob(env, { owner, vault }, body, goal) {
     kind: "user",
     message,
     goal: goal || message,
+    ...(body.skill ? { skill: body.skill, skillName: body.skill.name } : {}),
     tableColumns: [2, 3, 4].includes(body.tableColumns) ? body.tableColumns : 3,
     instructions: String(body.instructions || "").slice(0, 1200),
   });
@@ -61,7 +63,7 @@ export async function jobRequest(env, access, body) {
   return {
     ...data,
     entries: data.entries.map(
-      ({ instructions, goal, tableColumns, ...entry }) => entry,
+      ({ instructions, goal, tableColumns, skill, ...entry }) => entry,
     ),
   };
 }
@@ -87,6 +89,24 @@ export class AgentJob extends WorkflowEntrypoint {
     const { owner, id } = event.payload;
     const vault = () => this.env.VAULT.getByName(owner);
     const notify = async (status) => {
+      try {
+        await step.do(
+          "skill-usage-" + status,
+          { retries: { limit: 0, delay: "1 second" }, timeout: "10 seconds" },
+          async () => {
+            await trackSkillRun(
+              this.env,
+              owner,
+              id,
+              status,
+              await vault().task(id),
+            );
+            return true;
+          },
+        );
+      } catch {
+        /* A removed skill must not block the result or push. */
+      }
       if (!this.env.FCM_SERVICE_ACCOUNT) return;
       try {
         await waitForRegistration(step, vault());

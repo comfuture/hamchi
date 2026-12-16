@@ -8,6 +8,12 @@ export function database() {
       "utf8",
     ),
   );
+  db.exec(
+    readFileSync(
+      new URL("./migrations/0002_skill_runs.sql", import.meta.url),
+      "utf8",
+    ),
+  );
   return {
     prepare(sql) {
       return {

@@ -1,3 +1,5 @@
+import { SkillLibrary } from "./skills.js";
+import { routeSkill, selectSkill } from "./skill-chat.js";
 import { providers } from "./providers.js";
 import { streamChat } from "./chat-stream.js";
 import { enroll } from "./integrity.js";
@@ -16,6 +18,7 @@ const limits = {
   "/browse": 35,
   "/shell": 60,
   "/tasks": 12000,
+  "/skills": 120,
   "/connections": 120,
   "/vault": 400,
   "/chat": 150,
@@ -73,7 +76,12 @@ export default {
           { headers: { Upgrade: "websocket" } },
         );
       if (socket) return browse(env, vault, ctx);
-      if (path !== "/chat" && path !== "/memory" && raw.length > 48000)
+      if (
+        path !== "/chat" &&
+        path !== "/memory" &&
+        path !== "/skills" &&
+        raw.length > 48000
+      )
         return reply({}, 413);
       const body = JSON.parse(raw);
       if (path === "/messaging")
@@ -87,14 +95,52 @@ export default {
         return reply(await voice(env, body));
       }
       if (path === "/memory") return reply(await extractMemory(env, body));
+      if (path === "/skills") {
+        const library = new SkillLibrary(env.REGISTRY, access.owner);
+        if (
+          body.op === "draft" &&
+          !(await env.VAULT.getByName("budget").allow("/chat", 150))
+        )
+          return reply({}, 429);
+        try {
+          return reply(await library.manage(body, env));
+        } catch {
+          return reply(
+            { error: "스킬 형식, 이름, 출처와 저장 버전을 확인해 주세요." },
+            422,
+          );
+        }
+      }
       if (path === "/tasks") {
+        delete body.skill;
+        if (body.op === "start") {
+          const { selected } = await routeSkill(env, access.owner, body);
+          if (selected) body.skill = selected;
+        }
         const data = await jobRequest(env, access, body);
         return data ? reply(data) : reply({}, 404);
       }
       if (path === "/chat") {
         const run = async (emit) => {
+          delete body.skill;
+          if (body.agent === true && !body.tool) {
+            const route =
+              body.observation && body.skillName
+                ? {
+                    selected: await selectSkill(
+                      new SkillLibrary(env.REGISTRY, access.owner),
+                      body.skillName,
+                    ),
+                  }
+                : await routeSkill(env, access.owner, body);
+            if (route.reply) return route.reply;
+            body.skill = route.selected;
+          }
           const r = await chat(env, body, emit);
-          return r.mode === "job" ? startJob(env, access, body, r.goal) : r;
+          const result =
+            r.mode === "job" ? await startJob(env, access, body, r.goal) : r;
+          if (body.skill) result.skillName = body.skill.name;
+          return result;
         };
         return body.stream === true && body.agent === true
           ? streamChat(run)
@@ -122,6 +168,9 @@ export default {
         return reply({
           items: await vault.catalog(),
           providers,
+          skills: (
+            await new SkillLibrary(env.REGISTRY, access.owner).list()
+          ).filter((s) => s.connector),
         });
       }
       if (path === "/vault") {
