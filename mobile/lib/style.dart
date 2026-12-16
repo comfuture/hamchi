@@ -124,7 +124,7 @@ class _Face extends CustomPainter {
     oval(50, 82, 76, 47, cream);
     for (final x in [31.0, 69.0]) {
       final h = 15 * (1 - (1 - (t - .7).abs() * 35).clamp(0, .84));
-      oval(x, 52, 10, h, ink);
+      oval(x, 52, 10, h.toDouble(), ink);
       if (h > 7) oval(x + 1.5, 49, 3.6, 4, Colors.white);
       oval(x < 50 ? 21 : 79, 63, 12, 7, pink);
     }
