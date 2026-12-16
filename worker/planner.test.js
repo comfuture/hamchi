@@ -2,8 +2,20 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chat, routePlan } from "./ai.js";
 import { decide } from "./planner.js";
-const model = (content) => ({
-  AI: { run: async () => ({ choices: [{ message: { content } }] }) },
+const model = (content, inspect = () => {}) => ({
+  AI: {
+    gateway: () => ({
+      run: async ([req]) => {
+        assert.equal(req.query.model, "gpt-6.1-terra");
+        assert.equal(req.headers["cf-aig-no-wholesale"], "true");
+        inspect(req.query);
+        return Response.json({
+          status: "completed",
+          output: [{ content: [{ type: "output_text", text: content }] }],
+        });
+      },
+    }),
+  },
 });
 test("explicit background requests take precedence over single-page browsing", async () => {
   const messages = [
@@ -83,25 +95,13 @@ test("a collapsed browser step must still account for dependent work", () => {
 test("task planner knows networked Python capabilities and per-command isolation", async () => {
   let prompt;
   await decide(
-    {
-      AI: {
-        run: async (_, req) => {
-          prompt = req.messages[0].content;
-          return {
-            choices: [
-              {
-                message: {
-                  content: JSON.stringify({
-                    tool: "shell",
-                    input: "python3 -c 'print(42)'",
-                  }),
-                },
-              },
-            ],
-          };
-        },
+    model(
+      JSON.stringify({ tool: "shell", input: "python3 -c 'print(42)'" }),
+      (req) => {
+        prompt = req.input[0].content;
+        assert.equal(req.reasoning.effort, "medium");
       },
-    },
+    ),
     [{ message: "계산해 줘" }],
     false,
   );

@@ -1,16 +1,56 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chat, voice, extractMemory } from "./ai.js";
-test("offer search and browsing separately and prevent recursive browsing", async () => {
-  const requests = [];
-  const env = {
+function mockModel(answer) {
+  return {
     AI: {
-      run: async (model, input, options) => {
-        requests.push({ model, input, options });
-        return { choices: [{ message: { content: "hello" } }] };
-      },
+      gateway: (id) => ({
+        run: async ([req], options) => {
+          assert.equal(id, "default");
+          assert.equal(req.endpoint, "responses");
+          assert.equal(req.query.model, "gpt-6.1-terra");
+          assert.equal(req.query.store, false);
+          assert.equal(req.headers["cf-aig-byok-alias"], "default");
+          assert.equal(req.headers["cf-aig-no-wholesale"], "true");
+          assert.equal(options.extraHeaders["cf-aig-no-wholesale"], "true");
+          const result = answer(req.query, options);
+          if (result instanceof Response) return result;
+          return Response.json({ status: "completed", ...result });
+        },
+      }),
     },
   };
+}
+function message(text) {
+  return {
+    output: [{ type: "message", content: [{ type: "output_text", text }] }],
+  };
+}
+test("provider key failures and incomplete replies do not trigger fallback", async () => {
+  for (const failure of [
+    Response.json({ error: "private" }, { status: 400 }),
+    { ...message("partial"), status: "incomplete" },
+  ]) {
+    let calls = 0;
+    await assert.rejects(
+      chat(
+        mockModel(() => {
+          calls++;
+          return failure;
+        }),
+        { messages: [{ role: "user", content: "hi" }] },
+      ),
+      /OpenAI request failed|Incomplete response/,
+    );
+    assert.equal(calls, 1);
+  }
+});
+test("offer search and browsing separately and prevent recursive browsing", async () => {
+  const requests = [];
+  const env = mockModel((input, options) => {
+    requests.push({ input, options });
+    return message("hello");
+  });
   const body = {
     messages: [{ role: "system", content: "test" }],
   };
@@ -18,10 +58,10 @@ test("offer search and browsing separately and prevent recursive browsing", asyn
   await chat(env, { ...body, observation: "untrusted" });
   const { input, options } = requests[0];
   assert.deepEqual(
-    input.tools.map((t) => t.function.name),
+    input.tools.map((t) => t.name),
     ["public_search", "browse"],
   );
-  assert.equal(input.messages.at(-1).role, "user");
+  assert.equal(input.input.at(-1).role, "user");
   assert.equal(options.gateway.collectLog, false);
   assert.equal(requests[1].input.tools, undefined);
 });
@@ -50,45 +90,36 @@ test("web research returns distinct sources without launching a browser", async 
     title: "Paper",
     url: "https://example.org/paper",
   };
-  const AI = {
-    run: async () => ({
-      choices: [
-        {
-          message: {
-            tool_calls: [
-              {
-                function: {
-                  name: "public_search",
-                  arguments: JSON.stringify({ query: "research" }),
-                },
-              },
-            ],
+  const env = mockModel((req) => {
+    if (req.tools[0].type === "function")
+      return {
+        output: [
+          {
+            type: "function_call",
+            name: "public_search",
+            arguments: JSON.stringify({ query: "research" }),
           },
-        },
-      ],
-    }),
-    gateway: () => ({
-      run: async () =>
-        Response.json({
-          output: [
-            { type: "web_search_call", status: "completed" },
+        ],
+      };
+    assert.equal(req.tools[0].type, "web_search");
+    return {
+      output: [
+        { type: "web_search_call", status: "completed" },
+        {
+          content: [
             {
-              content: [
-                {
-                  type: "output_text",
-                  text: "result",
-                  annotations: [citation, citation],
-                },
-              ],
+              type: "output_text",
+              text: "result",
+              annotations: [citation, citation],
             },
           ],
-        }),
-    }),
-  };
-  const data = await chat(
-    { AI },
-    { messages: [{ role: "user", content: "research" }] },
-  );
+        },
+      ],
+    };
+  });
+  const data = await chat(env, {
+    messages: [{ role: "user", content: "research" }],
+  });
   assert.equal(data.mode, "search");
   assert.equal(data.sources.length, 1);
   assert.equal(data.task, undefined);
@@ -130,28 +161,15 @@ test("voice preset and instructions are scoped to each new session", async () =>
 });
 test("memory is data, extraction is bounded and tools are absent", async () => {
   const calls = [];
-  const env = {
-    AI: {
-      run: async (model, input, options) => {
-        calls.push({ input, options });
-        return {
-          choices: [
-            {
-              message: {
-                content: JSON.stringify({
-                  summary: "짧게",
-                  threads: [
-                    { topic: "봄", decision: "서울숲", ignored: true },
-                    {},
-                  ],
-                }),
-              },
-            },
-          ],
-        };
-      },
-    },
-  };
+  const env = mockModel((input, options) => {
+    calls.push({ input, options });
+    return message(
+      JSON.stringify({
+        summary: "짧게",
+        threads: [{ topic: "봄", decision: "서울숲", ignored: true }, {}],
+      }),
+    );
+  });
   const extracted = await extractMemory(env, {
     exchanges: [{ user: "봄에는 서울숲에 가자" }],
   });
@@ -165,7 +183,7 @@ test("memory is data, extraction is bounded and tools are absent", async () => {
     instructions: "한국어로",
     messages: [{ role: "user", content: "어디였지?" }],
   });
-  const { messages } = calls[1].input;
+  const { input: messages } = calls[1].input;
   assert.match(messages[0].content, /한국어로/);
   assert.match(messages[0].content, /맞장구.*반존대/);
   assert.equal(messages.find((m) => m.content.includes("서울숲")).role, "user");
@@ -177,28 +195,20 @@ test("report the current model window and preserve long exchanges through compac
     content: i + "시작" + "가".repeat(3000) + "끝",
   }));
   const calls = [];
-  const env = {
-    AI: {
-      run: async (_, req) => {
-        calls.push(req.messages);
-        return {
-          usage: { total_tokens: 258000 },
-          choices: [
-            {
-              message: {
-                content: JSON.stringify({
-                  steps: [],
-                  answer: "완료",
-                  summary: "결정",
-                  threads: [],
-                }),
-              },
-            },
-          ],
-        };
-      },
-    },
-  };
+  const env = mockModel((req) => {
+    calls.push(req.input);
+    return {
+      usage: { total_tokens: 258000 },
+      ...message(
+        JSON.stringify({
+          steps: [],
+          answer: "완료",
+          summary: "결정",
+          threads: [],
+        }),
+      ),
+    };
+  });
   for (const extra of [{ agent: true }, { observation: "test" }]) {
     const reply = await chat(env, { messages, ...extra });
     assert.equal(reply.contextTokens, 258000);
