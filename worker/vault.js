@@ -41,7 +41,13 @@ export class Vault extends DurableObject {
       new URL(origin).origin !== origin
     )
       throw Error("origin");
-    const id = "item:" + kind + ":" + origin + ":" + encodeURIComponent(name);
+    const ident = utf.encode(JSON.stringify([kind, origin, name]));
+    const hash = await crypto.subtle.digest("SHA-256", ident);
+    const id =
+      "item:" +
+      Array.from(new Uint8Array(hash), (x) =>
+        x.toString(16).padStart(2, "0"),
+      ).join("");
     const data = utf.encode(
       JSON.stringify({ origin, kind, label: name, value }),
     );
