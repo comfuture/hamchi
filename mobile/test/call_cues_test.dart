@@ -10,11 +10,12 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
           calls.add(call.method);
-          if (call.method != 'stop')
+          if (call.method != 'stop') {
             expect(
               (call.arguments as Uint8List).length,
               call.method == 'ring' ? 64044 : 9644,
             );
+          }
           return null;
         });
   });
