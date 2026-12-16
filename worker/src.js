@@ -2,11 +2,13 @@ import { connection, checkConnection, kinds } from "./connections.js";
 import { browse } from "./browser.js";
 import { chat, voice, extractMemory } from "./ai.js";
 import { authenticate } from "./device.js";
+export { InstantShell } from "./shell.js";
 export { Vault } from "./vault.js";
 const reply = (data, status = 200) =>
   Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
 const limits = {
   "/browse": 35,
+  "/shell": 60,
   "/connections": 120,
   "/vault": 400,
   "/chat": 150,
@@ -17,7 +19,7 @@ export default {
   async fetch(req, env, ctx) {
     const path = new URL(req.url).pathname;
     if (!Object.hasOwn(limits, path)) return reply({}, 404);
-    const socket = path === "/browse";
+    const socket = path === "/browse" || path === "/shell";
     if (
       socket
         ? req.method !== "GET" ||
@@ -34,6 +36,11 @@ export default {
     if (!(await env.VAULT.getByName("budget").allow(path, limits[path])))
       return reply({ error: "오늘 사용할 수 있는 횟수를 다 썼어요." }, 429);
     try {
+      if (path === "/shell")
+        return env.SHELLS.getByName(access.owner).fetch(
+          "https://shell.internal/",
+          { headers: { Upgrade: "websocket" } },
+        );
       if (socket) return browse(env, vault, ctx);
       if (raw.length > 48000) return reply({}, 413);
       const body = JSON.parse(raw);

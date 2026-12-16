@@ -1,0 +1,167 @@
+import { DurableObject } from "cloudflare:workers";
+import { BaseDisk, createKernel } from "unkernel/web";
+import kernel from "unkernel/unkernel.wasm";
+
+// unkernel/web expects a location even when the distro is supplied in memory.
+if (!("location" in globalThis))
+  Object.defineProperty(globalThis, "location", {
+    value: new URL("https://unkernel.invalid/"),
+  });
+
+// As in computerplease, workerd cannot finish an Atomics.waitAsync outside
+// its original request. The kernel's own timeout handles these wakes.
+const wait = Atomics.waitAsync;
+if (wait)
+  Atomics.waitAsync = (...args) => {
+    const next = wait.apply(Atomics, args);
+    if (next.async)
+      next.value = next.value.then((value) => {
+        try {
+          crypto.getRandomValues(new Uint8Array(1));
+          return value;
+        } catch {
+          return new Promise(() => {});
+        }
+      });
+    return next;
+  };
+
+// One running kernel per JS thread. Never share a guest between DOs.
+let lease;
+async function boot(assets) {
+  if (lease && Date.now() - lease.tick < 8000) throw Error("busy");
+  const token = { tick: Date.now() };
+  lease = token;
+  const heartbeat = setInterval(() => {
+    token.tick = Date.now();
+  }, 500);
+  function release() {
+    clearInterval(heartbeat);
+    if (lease === token) lease = null;
+  }
+  try {
+    const file = await assets.fetch("https://assets.internal/alpine.bin");
+    if (!file.ok) throw Error("image");
+    const base = new Uint8Array(await file.arrayBuffer());
+    const vm = await createKernel({
+      kernel,
+      jit: false,
+      memoryMiB: 64,
+      memoryFallbackMiB: [],
+      distro: new BaseDisk({
+        size: base.length,
+        read: (pos, len) => base.subarray(pos, pos + len),
+      }),
+      net: false,
+    });
+    vm.exited.then(release, release);
+    return vm;
+  } catch (e) {
+    release();
+    throw e;
+  }
+}
+
+export class InstantShell extends DurableObject {
+  sessions = new Set();
+  guest = null;
+  stopping = Promise.resolve();
+  fetch() {
+    // Reserve synchronously, before the first await (including cold boot).
+    if (this.sessions.size >= 2) return new Response(null, { status: 409 });
+    const [client, ws] = Object.values(new WebSocketPair());
+    ws.accept();
+    this.sessions.add(ws);
+    this.ctx.waitUntil(this.run(ws));
+    return new Response(null, { status: 101, webSocket: client });
+  }
+  async run(ws) {
+    let child,
+      closed = false,
+      received = 0,
+      sent = 0,
+      last = Date.now();
+    const start = last;
+    const send = (msg) => {
+      if (!closed) ws.send(JSON.stringify(msg));
+    };
+    const close = (reason) => {
+      if (closed) return;
+      closed = true;
+      try {
+        ws.close(1000, reason);
+      } catch {}
+      if (child) this.ctx.waitUntil(child.close().catch(() => {}));
+    };
+    const timer = setInterval(() => {
+      if (Date.now() - last > 300000 || Date.now() - start > 1200000)
+        close("timeout");
+    }, 5000);
+    ws.addEventListener("close", () => close("closed"));
+    ws.addEventListener("error", () => close("error"));
+    ws.addEventListener("message", ({ data }) => {
+      if (!child || closed) return;
+      if (
+        typeof data !== "string" ||
+        data.length > 16384 ||
+        (received += data.length) > 1000000
+      )
+        return close("limit");
+      try {
+        const m = JSON.parse(data);
+        if (typeof m.input === "string") {
+          last = Date.now();
+          child.write(m.input).catch(() => close("write"));
+        } else if (Number.isInteger(m.cols) && Number.isInteger(m.rows)) {
+          child.resize(
+            Math.min(200, Math.max(10, m.cols)),
+            Math.min(90, Math.max(4, m.rows)),
+          );
+        }
+      } catch {
+        close("invalid");
+      }
+    });
+    try {
+      await this.stopping;
+      const vm = await (this.guest ??= boot(this.env.SHELL_ASSETS));
+      if (closed) return;
+      child = await vm.spawn("/bin/sh", ["-l"], {
+        user: "user",
+        pty: true,
+        term: "xterm-256color",
+        cols: 44,
+        rows: 26,
+      });
+      if (closed) {
+        await child.close();
+        return;
+      }
+      child.ended.catch(() => close("exit"));
+      send({ ready: true });
+      const decoder = new TextDecoder();
+      for await (const bytes of child.output) {
+        if (closed) break;
+        if ((sent += bytes.length) > 4000000) {
+          close("limit");
+          break;
+        }
+        send({ output: decoder.decode(bytes, { stream: true }) });
+      }
+    } catch (e) {
+      try {
+        send({ error: e.message === "busy" ? "busy" : "boot" });
+      } catch {}
+    } finally {
+      clearInterval(timer);
+      close("exit");
+      this.sessions.delete(ws);
+      if (!this.sessions.size && this.guest) {
+        const guest = this.guest;
+        this.guest = null;
+        this.stopping = guest.then((vm) => vm.stop()).catch(() => {});
+        await this.stopping;
+      }
+    }
+  }
+}

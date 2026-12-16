@@ -1,11 +1,56 @@
 {
-  "name":"mori-live-7f3d",
-  "main":"src.js",
-  "preview_urls":false,
-  "compatibility_date":"2026-12-01",
-  "ai":{"binding":"AI"},
-  "browser":{"binding":"BROWSER"},
-  "durable_objects":{"bindings":[{"name":"VAULT","class_name":"Vault"}]},
-  "migrations":[{"tag":"v1","new_sqlite_classes":["Vault"]}],
-  "observability":{"enabled":false}
+  "name": "mori-live-7f3d",
+  "main": "src.js",
+  "preview_urls": false,
+  "compatibility_date": "2026-12-01",
+  "ai": {
+    "binding": "AI",
+  },
+  "browser": {
+    "binding": "BROWSER",
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "VAULT",
+        "class_name": "Vault",
+      },
+      {
+        "name": "SHELLS",
+        "class_name": "InstantShell",
+      },
+    ],
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["Vault"],
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": ["InstantShell"],
+    },
+  ],
+  "observability": {
+    "enabled": false,
+  },
+  "build": {
+    "command": "npm run prepare:shell",
+  },
+  "assets": {
+    "directory": ".shell-assets",
+    "binding": "SHELL_ASSETS",
+    "run_worker_first": true,
+  },
+  "define": {
+    "import.meta.url": "\"file:///unkernel/index.js\"",
+  },
+  "compatibility_flags": ["no_handle_cross_request_promise_resolution"],
+  "rules": [
+    {
+      "type": "CompiledWasm",
+      "globs": ["**/*.wasm"],
+      "fallthrough": true,
+    },
+  ],
 }

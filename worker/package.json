@@ -4,7 +4,9 @@
   "description": "",
   "main": "src.js",
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "prepare:shell": "node prepare-shell.mjs",
+    "check:shell": "node check-shell.mjs"
   },
   "keywords": [],
   "author": "",
@@ -13,6 +15,10 @@
   "dependencies": {
     "@cloudflare/puppeteer": "^2.0.1",
     "prettier": "^3.10.3",
+    "unkernel": "0.3.0-261208-e33fa0c",
     "wrangler": "^4.173.1"
+  },
+  "devDependencies": {
+    "ws": "^8.23.2"
   }
 }

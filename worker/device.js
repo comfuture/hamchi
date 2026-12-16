@@ -66,5 +66,9 @@ export async function authenticate(request, env) {
     return null;
   const vault = env.VAULT.getByName(owner);
   if (!(await vault.consumeNonce(nonce, Number(time)))) return null;
-  return { vault, raw: new TextDecoder("utf-8", { fatal: true }).decode(data) };
+  return {
+    owner,
+    vault,
+    raw: new TextDecoder("utf-8", { fatal: true }).decode(data),
+  };
 }
