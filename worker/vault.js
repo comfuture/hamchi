@@ -91,6 +91,7 @@ export class Vault extends DurableObject {
       data,
     );
     await this.ctx.storage.put(id, { iv, cipher });
+    return id;
   }
   async read(id) {
     if (!id?.startsWith("item:")) return null;
@@ -114,6 +115,9 @@ export class Vault extends DurableObject {
           kind,
           origin,
           ...(kind === "login" ? { endpoint: value.endpoint } : {}),
+          ...(kind === "value" && value?.purpose
+            ? { purpose: value.purpose }
+            : {}),
         };
       }),
     );

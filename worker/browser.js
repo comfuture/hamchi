@@ -1,4 +1,5 @@
 import puppeteer from "@cloudflare/puppeteer";
+import { CredentialGate } from "./credential-form.js";
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const sources = {
   wiki: ["Wikipedia", "https://ko.wikipedia.org/w/index.php", "search"],
@@ -44,6 +45,7 @@ async function session(page, vault, m) {
   const item = await vault.read(m.id);
   if (!item || item.origin !== origin) throw Error("different site");
   if (item.kind === "value" || item.kind === "login") {
+    if (item.kind === "value" && item.value?.purpose) throw Error("protected");
     const login = item.kind === "login";
     const password = login && m.field === "password";
     const fieldValue = login
@@ -112,10 +114,13 @@ export function browse(env, vault, ctx) {
   socket.accept();
   let browser,
     page,
+    credentials,
     busy = false,
     ended = false,
     refresh,
     timer,
+    background = false,
+    lastFrame = 0,
     automatic = false;
   const send = (data) => {
     if (!ended) socket.send(JSON.stringify(data));
@@ -129,12 +134,20 @@ export function browse(env, vault, ctx) {
     if (browser) await browser.close().catch(() => {});
   };
   const frame = async () => {
+    lastFrame = Date.now();
+    const credential = await credentials.scan();
     const jpg = await page.screenshot({
       type: "jpeg",
       quality: 68,
       encoding: "base64",
     });
-    send({ frame: jpg, url: page.url() });
+    const url = new URL(page.url());
+    send({
+      frame: jpg,
+      url: url.protocol === "https:" ? url.origin : "",
+      credential,
+      privatePage: credentials.private,
+    });
   };
   async function go(url) {
     send({ status: "페이지 여는 중" });
@@ -154,9 +167,38 @@ export function browse(env, vault, ctx) {
       await wait(220);
     }
   }
-  async function search(site, q) {
-    if (q.startsWith("https://")) await go(q);
-    else {
+  async function search(site, q, request) {
+    if (q.startsWith("https://")) {
+      if (secure(q).href !== page.url()) await go(q);
+    } else if (site === "naver") {
+      const host = new URL(page.url()).hostname;
+      const input = [
+        "www.naver.com",
+        "m.naver.com",
+        "search.naver.com",
+      ].includes(host)
+        ? await page.$("input#query:not([type=password])")
+        : null;
+      if (input && (await input.isVisible())) {
+        send({ status: "네이버에서 검색 중" });
+        await input.click({ clickCount: 3 });
+        await page.keyboard.press("Backspace");
+        await page.keyboard.type(q.slice(0, 160), { delay: 22 });
+        await frame();
+        await Promise.all([
+          page
+            .waitForNavigation({ waitUntil: "domcontentloaded", timeout: 9000 })
+            .catch(() => {}),
+          page.keyboard.press("Enter"),
+        ]);
+        await wait(650);
+      } else
+        await go(
+          "https://search.naver.com/search.naver?query=" +
+            encodeURIComponent(q),
+        );
+    } else {
+      if (page.url() !== "about:blank") await page.goto("about:blank");
       await page.setContent(home(site));
       await frame();
       await point(116, 280, false);
@@ -212,6 +254,15 @@ export function browse(env, vault, ctx) {
       }
     }
     await frame();
+    if (credentials.private) {
+      automatic = false;
+      send({
+        request,
+        privateResult: true,
+        status: credentials.pending ? "보안 입력 대기 중" : "보호된 브라우저",
+      });
+      return;
+    }
     const observation = await page.evaluate(
       () =>
         document.title +
@@ -221,7 +272,7 @@ export function browse(env, vault, ctx) {
           4500,
         ),
     );
-    send({ observation, status: "검색 완료" });
+    send({ request, observation, status: "검색 완료" });
     automatic = false;
   }
   async function run(m) {
@@ -233,6 +284,7 @@ export function browse(env, vault, ctx) {
         return;
       }
       page = await browser.newPage();
+      credentials = new CredentialGate(page, vault);
       await page.setViewport({
         width: 420,
         height: 600,
@@ -242,10 +294,21 @@ export function browse(env, vault, ctx) {
       });
       await page.setContent(home("web"));
       refresh = setInterval(async () => {
-        if (!busy && !ended) {
+        if (
+          !busy &&
+          !ended &&
+          (!background || Date.now() - lastFrame > 25000)
+        ) {
+          busy = true;
           try {
-            await frame();
-          } catch {}
+            if (background) {
+              await page.title();
+              lastFrame = Date.now();
+            } else await frame();
+          } catch {
+          } finally {
+            busy = false;
+          }
         }
       }, 1400);
     }
@@ -253,8 +316,7 @@ export function browse(env, vault, ctx) {
       case "start":
         break;
       case "search":
-        if (!automatic) throw Error("manual");
-        await search(m.site, m.query);
+        await search(m.site, m.query, m.request);
         return;
       case "go":
         await go(m.url);
@@ -279,6 +341,18 @@ export function browse(env, vault, ctx) {
       case "reload":
         await page.reload({ waitUntil: "domcontentloaded" });
         break;
+      case "credential":
+      case "dismissCredential": {
+        let state = "failed";
+        try {
+          state = await credentials.answer(m);
+        } catch {
+          // No CDP error, form content or exception details cross the socket.
+        }
+        send({ credentialResult: state, id: m.id });
+        if (state === "submitted") await wait(500);
+        break;
+      }
       case "saveSession":
       case "fill":
         send({ notice: await session(page, vault, m) });
@@ -292,30 +366,43 @@ export function browse(env, vault, ctx) {
   }
   let queue = Promise.resolve();
   socket.addEventListener("message", (e) => {
-    if (typeof e.data !== "string" || e.data.length > 6000) return;
+    if (typeof e.data !== "string" || e.data.length > 56000) return;
     queue = queue.then(async () => {
+      if (ended) return;
+      while (busy && !ended) await wait(30);
       if (ended) return;
       busy = true;
       try {
         const m = JSON.parse(e.data);
-        if (!browser) automatic = m.op === "search";
-        if (m.op === "search" && browser) throw Error("fresh session required");
+        if (m.op === "background") {
+          background = m.hidden === true;
+          if (!background && page) await frame();
+          return;
+        }
+        clearTimeout(timer);
+        timer = setTimeout(close, 15 * 60000);
+        automatic = m.op === "search";
+        if (["fill", "saveSession", "type"].includes(m.op) && credentials)
+          credentials.private = true;
         await run(m);
       } catch (err) {
         send({
           error:
-            err.message === "focus"
-              ? "먼저 입력할 칸을 탭해 주세요."
-              : err.message === "empty"
-                ? "이 사이트에 저장할 세션이 없어요."
-                : "실행하지 못했어요. 주소와 연결 상태를 확인해 주세요.",
+            err.message === "protected"
+              ? "보안 입력 카드에서 선택해 주세요."
+              : err.message === "focus"
+                ? "먼저 입력할 칸을 탭해 주세요."
+                : err.message === "empty"
+                  ? "이 사이트에 저장할 세션이 없어요."
+                  : "실행하지 못했어요. 주소와 연결 상태를 확인해 주세요.",
         });
       } finally {
+        automatic = false;
         busy = false;
       }
     });
   });
-  timer = setTimeout(close, 240000);
+  timer = setTimeout(close, 15 * 60000);
   socket.addEventListener("close", () => ctx.waitUntil(close()));
   socket.addEventListener("error", () => ctx.waitUntil(close()));
   return new Response(null, { status: 101, webSocket: client });
