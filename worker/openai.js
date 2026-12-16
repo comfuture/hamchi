@@ -1,23 +1,8 @@
-// The gateway is shared. Require its stored OpenAI credential per request.
+import { byok } from "./gateway.js";
+
 export const textModel = "gpt-6.1-terra";
 export async function openai(env, endpoint, query) {
-  const headers = {
-    "cf-aig-byok-alias": "default",
-    "cf-aig-no-wholesale": "true",
-    "cf-aig-collect-log": "false",
-    "cf-aig-skip-cache": "true",
-  };
-  const response = await env.AI.gateway("default").run(
-    [
-      {
-        provider: "openai",
-        endpoint,
-        headers: { "Content-Type": "application/json", ...headers },
-        query,
-      },
-    ],
-    { gateway: { collectLog: false, skipCache: true }, extraHeaders: headers },
-  );
+  const response = await byok(env, "openai", "default", endpoint, query);
   if (!response.ok) throw Error("OpenAI request failed");
   return response.json();
 }
