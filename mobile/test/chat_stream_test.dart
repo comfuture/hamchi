@@ -15,6 +15,20 @@ class _Api extends Fake implements Api {
   @override
   late final memory = AgentMemory(prefs, 'stream', (_) async => {});
   final reply = Completer<Json>();
+  final actions = <Json>[];
+  @override
+  Future<Json> post(String path, Json body) async {
+    if (path == '/skills') {
+      actions.add(body);
+      return {
+        'items': [
+          {'name': 'example', 'repo': 'test/skills'},
+        ],
+      };
+    }
+    return {};
+  }
+
   late ValueChanged<String> append;
   @override
   Future<Json> chat(Json body, ValueChanged<String> onDelta) {
@@ -71,6 +85,36 @@ void main() {
       expect(log.last['content'], '반가워요!');
       expect(api.memory.request([])['messages'].length, 2);
       expect(find.text('반가워요!', findRichText: true), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+      api.memory.dispose();
+    },
+  );
+  testWidgets(
+    'skill management opens a review from a real chat turn and can be reopened',
+    (t) async {
+      SharedPreferences.setMockInitialValues({});
+      final api = _Api(await SharedPreferences.getInstance());
+      await t.pumpWidget(MaterialApp(home: Chat(api)));
+      await t.enterText(find.byType(TextField), 'PDF 스킬 찾아줘');
+      await t.testTextInput.receiveAction(TextInputAction.send);
+      await t.pump();
+      api.reply.complete({
+        'mode': 'skill',
+        'text': '검토해 주세요.',
+        'action': {'op': 'search', 'query': 'pdf'},
+      });
+      await t.pumpAndSettle();
+      expect(find.text('test/skills'), findsOneWidget);
+      expect(api.actions.single['op'], 'search');
+      await t.pageBack();
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 600));
+      await t.pump();
+      expect(find.text('스킬 찾기'), findsOneWidget);
+      await t.tap(find.text('스킬 찾기'));
+      await t.pumpAndSettle();
+      expect(api.actions.length, 2);
+      expect(api.prefs.getString('chat'), isNot(contains('test/skills')));
       await t.pumpWidget(const SizedBox());
       api.memory.dispose();
     },

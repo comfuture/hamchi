@@ -12,6 +12,7 @@ import 'play_enrollment.dart';
 import 'browser.dart';
 import 'discover.dart';
 import 'connections.dart';
+import 'skills.dart';
 import 'call_screen.dart';
 import 'call_tools.dart';
 import 'call_history.dart';
@@ -228,6 +229,8 @@ class ChatState extends State<Chat> {
     bool user,
     String text, {
     List? sources,
+    Json? skillAction,
+    String? skillName,
     int? turn,
     int? tokens,
     bool external = false,
@@ -237,6 +240,8 @@ class ChatState extends State<Chat> {
       'role': user ? 'user' : 'assistant',
       'content': text,
       'sources': ?sources,
+      'skillAction': ?skillAction,
+      'skillName': ?skillName,
       'turn': ?turn,
       'tokens': ?tokens,
       if (external) 'external': true,
@@ -244,11 +249,12 @@ class ChatState extends State<Chat> {
     });
   }
 
-  void trackJob(String id, {bool fromCall = false}) {
+  void trackJob(String id, {bool fromCall = false, String? skillName}) {
     if (!mounted) return;
     unawaited(notifications?.sync(newTask: true));
     append({
       'job': id,
+      'skillName': ?skillName,
       if (fromCall) 'fromCall': true,
       'time': DateTime.now().millisecondsSinceEpoch,
     });
@@ -332,7 +338,7 @@ class ChatState extends State<Chat> {
       if (!mounted) return;
       if (res['job'] case final String id) {
         messages.last.remove('turn');
-        trackJob(id);
+        trackJob(id, skillName: res['skillName']);
         return;
       }
       if (res['task'] != null) {
@@ -345,14 +351,28 @@ class ChatState extends State<Chat> {
           add(false, '브라우저에서 결과를 읽지 못했어요. 다른 검색어나 주소로 다시 시도해 주세요.');
           return;
         }
-        res = await api.chat({...body, 'observation': obs}, receive);
+        res = await api.chat({
+          ...body,
+          'observation': obs,
+          'skillName': ?res['skillName'],
+        }, receive);
         if (!mounted) return;
+      }
+      if (res['mode'] == 'skill' && res['action'] is Json) {
+        final action = res['action'] as Json;
+        messages.last.remove('turn');
+        add(false, res['text'], external: true, skillAction: action);
+        if (ModalRoute.of(context)?.isCurrent == true) {
+          unawaited(openSkills(action));
+        }
+        return;
       }
       if (partial.isNotEmpty) _streamedTurn = turn;
       add(
         false,
         res['text'],
         sources: res['sources'],
+        skillName: res['skillName'],
         turn: res['mode'] == 'error' ? null : turn,
         tokens: res['contextTokens'],
         external: res['mode'] != 'answer',
@@ -405,11 +425,22 @@ class ChatState extends State<Chat> {
     if (mounted) bottom();
   }
 
-  void openConnections() => push(
-    Connectors(api, (url) async {
-      await openBrowser(url);
-    }),
-  );
+  void useSkill(String name) {
+    if (!mounted) return;
+    final next = '@$name ${input.text}';
+    input.value = TextEditingValue(
+      text: next,
+      selection: TextSelection.collapsed(offset: next.length),
+    );
+  }
+
+  Future<void> openSkills([Json? action]) async {
+    final selected = await push<String>(SkillsPage(api, action: action));
+    if (selected != null) useSkill(selected);
+  }
+
+  void openConnections() =>
+      push(Connectors(api, openBrowser, onSkill: useSkill));
   void profile() => showModalBottomSheet(
     context: context,
     showDragHandle: true,
@@ -477,6 +508,7 @@ class ChatState extends State<Chat> {
       ),
       (CupertinoIcons.layers, '작업 기록', () => push(JobArchive(jobs))),
       (CupertinoIcons.link, '커넥터', () => openConnections()),
+      (CupertinoIcons.sparkles, '스킬', () => openSkills()),
       (CupertinoIcons.lock, 'Cloud Vault', () => push(VaultView(api))),
       (
         CupertinoIcons.settings,
@@ -780,6 +812,28 @@ class ChatState extends State<Chat> {
                                 ? GlobalObjectKey(m)
                                 : ValueKey(i),
                           ),
+                          if (m['skillAction'] case final Json action)
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: OutlinedButton.icon(
+                                onPressed: () => openSkills(action),
+                                icon: const Icon(Icons.auto_awesome, size: 16),
+                                label: Text(skillActionLabel(action)),
+                              ),
+                            )
+                          else if (m['skillName'] case final String name)
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: TextButton.icon(
+                                onPressed: () =>
+                                    openSkills({'op': 'manage', 'name': name}),
+                                icon: const Icon(Icons.auto_awesome, size: 15),
+                                label: Text(
+                                  '@$name · 관리 및 개선',
+                                  style: const TextStyle(fontSize: 13),
+                                ),
+                              ),
+                            ),
                           if (m['job'] != null && m['answer'] == null)
                             ListenableBuilder(
                               listenable: jobs,
