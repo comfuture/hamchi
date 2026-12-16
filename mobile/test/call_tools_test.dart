@@ -8,7 +8,6 @@ import 'package:hamchi/call_tools.dart';
 import 'package:hamchi/jobs.dart';
 import 'package:hamchi/shell.dart';
 import 'package:hamchi/voice_functions.dart';
-import 'package:hamchi/voice_turns.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _Api implements Api {
@@ -30,46 +29,46 @@ class _Api implements Api {
 
 void main() {
   test(
-    'run only completed calls once, correlate results and resume after playback',
+    'nested Live calls run once on completion and resume the right delegation',
     () async {
-      final t = VoiceTurns();
       final names = <String>[];
       final f = VoiceFunctions((name, args) async {
         names.add(name);
         return {'host': args['query']};
       });
-      final response = {
-        'status': 'completed',
-        'output': [
-          {
-            'type': 'function_call',
-            'name': 'browse',
-            'call_id': 'id',
-            'arguments': '{"query":"https://www.naver.com/"}',
-          },
-        ],
-      };
-      expect(await f.run({...response, 'status': 'cancelled'}), isEmpty);
-      t.receive({'type': 'output_audio_buffer.started', 'response_id': 'r'});
-      final outputs = await f.run(response);
-      expect(await f.run(response), isEmpty);
-      expect(names, ['browse']);
-      expect(outputs.single['item']['call_id'], 'id');
-      expect(outputs.single['item']['output'], contains('naver.com'));
-      expect(t.report(0, outputs), outputs);
-      expect(
-        t.receive({
-          'type': 'output_audio_buffer.stopped',
-          'response_id': 'r',
-        }).single['response']['tool_choice'],
-        'none',
-      );
-      t.receive({
-        'type': 'conversation.item.input_audio_transcription.completed',
-        'item_id': 'a',
-        'transcript': '잠시만',
+      List<Json> event(String id, Json event) => f.receive({
+        'type': 'response.event',
+        'delegation_id': id,
+        'event': event,
       });
-      expect(t.report(0, outputs), outputs);
+      Json item(String id) => {
+        'type': 'response.output_item.done',
+        'item': {
+          'type': 'function_call',
+          'name': 'browse',
+          'call_id': id,
+          'arguments': '{"query":"https://www.naver.com/"}',
+        },
+      };
+      final done = {
+        'type': 'response.completed',
+        'response': {'status': 'completed', 'output': []},
+      };
+      expect(event('a', item('one')), isEmpty);
+      expect(event('b', item('two')), isEmpty);
+      event('b', {'type': 'response.failed'});
+      expect(event('b', done), isEmpty);
+      expect(names, isEmpty);
+      final calls = event('a', done);
+      final outputs = await f.run(calls);
+      expect(await f.run(calls), isEmpty);
+      expect(names, ['browse']);
+      expect(outputs.first['item']['call_id'], 'one');
+      expect(outputs.first['item']['output'], contains('naver.com'));
+      expect(outputs.map((e) => e['type']), [
+        'response.item.create',
+        'response.create',
+      ]);
     },
   );
   testWidgets(
@@ -109,8 +108,7 @@ void main() {
         ..url = 'https://www.naver.com/'
         ..status = '연결됨';
       tools.tabs.tabs.add(remote);
-      final terminal = tools.shell = ShellSession(1, () {})
-        ..status = '연결됨';
+      final terminal = tools.shell = ShellSession(1, () {})..status = '연결됨';
       hub.sessions.add(terminal);
       var ended = false;
       for (final height in [590.0, 720.0]) {

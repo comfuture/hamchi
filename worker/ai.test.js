@@ -65,24 +65,46 @@ test("offer search and browsing separately and prevent recursive browsing", asyn
   assert.equal(options.gateway.collectLog, false);
   assert.equal(requests[1].input.tools, undefined);
 });
-test("Realtime gets a fresh short-lived secret without exposing upstream data", async () => {
-  const env = {
+const offer = { sdp: "v=0 offer" };
+function liveEnv(sessions) {
+  return {
     AI: {
       gateway: () => ({
         run: async ([req], options) => {
-          assert.equal(req.endpoint, "realtime/client_secrets");
-          assert.equal(req.query.expires_after.seconds, 30);
+          assert.equal(req.endpoint, "live/sessions");
+          assert.equal(req.headers["cf-aig-no-wholesale"], "true");
+          assert.equal(req.headers["cf-aig-byok-alias"], "default");
           assert.equal(options.gateway.skipCache, true);
+          assert.equal(req.query.session.model, "gpt-live-1.1");
+          assert.equal(
+            req.query.session.delegation.responses.model,
+            "gpt-6.1-terra",
+          );
+          assert.deepEqual(req.query.transport, {
+            type: "webrtc",
+            sdp: offer.sdp,
+          });
+          sessions.push(req.query.session);
           return Response.json({
-            value: "short",
-            expires_at: 123,
-            extra: "hidden",
+            session: { id: "hidden" },
+            transport: { sdp: "v=0 answer" },
           });
         },
       }),
     },
   };
-  assert.deepEqual(await voice(env), { value: "short", expires_at: 123 });
+}
+test("Live accepts signed SDP only and returns just the answer", async () => {
+  const sessions = [];
+  const env = liveEnv(sessions);
+  for (const sdp of [undefined, "invalid", "v=0" + "x".repeat(24000)])
+    await assert.rejects(voice(env, { sdp }));
+  assert.deepEqual(
+    await voice(env, { ...offer, model: "other", delegation: {} }),
+    { sdp: "v=0 answer" },
+  );
+  assert.equal(sessions.length, 1);
+  assert.match(sessions[0].input[0].content[0].text, /한 번만 인사/);
 });
 test("web research returns distinct sources without launching a browser", async () => {
   const citation = {
@@ -126,34 +148,13 @@ test("web research returns distinct sources without launching a browser", async 
 });
 test("voice preset and instructions are scoped to each new session", async () => {
   const sessions = [];
-  const env = {
-    AI: {
-      gateway: () => ({
-        run: async ([req]) => {
-          sessions.push(req.query.session);
-          return Response.json({ value: "secret" });
-        },
-      }),
-    },
-  };
-  await voice(env);
-  const gated = await voice(env, {
-    voice: "cedar",
-    instructions: "존댓말로",
-    turnPolicy: "transcript-v1",
-  });
-  assert.equal(gated.manualTurns, true);
-  assert.equal(sessions[0].audio.input.turn_detection, undefined);
-  assert.deepEqual(sessions[1].audio.input.turn_detection, {
-    type: "semantic_vad",
-    eagerness: "medium",
-    create_response: false,
-    interrupt_response: false,
-  });
-  await voice(env, { voice: "unknown" });
+  const env = liveEnv(sessions);
+  await voice(env, offer);
+  await voice(env, { ...offer, voice: "gleam", instructions: "존댓말로" });
+  await voice(env, { ...offer, voice: "unknown" });
   assert.deepEqual(
     sessions.map((s) => s.audio.output.voice),
-    ["shimmer", "cedar", "shimmer"],
+    ["noeul", "gleam", "noeul"],
   );
   for (const s of sessions) assert.match(s.instructions, /맞장구.*반존대/);
   assert.match(sessions[1].instructions, /우선해.\n존댓말로/);
@@ -224,27 +225,13 @@ test("report the current model window and preserve long exchanges through compac
     exchanges,
   );
 });
-test("only capable calls receive Realtime function schemas", async () => {
-  let session;
-  const env = {
-    AI: {
-      gateway: () => ({
-        run: async ([request]) => {
-          session = request.query.session;
-          return Response.json({ value: "test" });
-        },
-      }),
-    },
-  };
-  for (const body of [
-    {},
-    { tools: "agent-v1" },
-    { turnPolicy: "transcript-v1" },
-  ]) {
-    await voice(env, body);
-    assert.equal(session.tools, undefined);
-  }
-  await voice(env, { tools: "agent-v1", turnPolicy: "transcript-v1" });
+test("only capable calls receive Live backend function schemas", async () => {
+  const sessions = [];
+  const env = liveEnv(sessions);
+  await voice(env, offer);
+  assert.equal(sessions[0].delegation.responses.tools, undefined);
+  await voice(env, { ...offer, tools: "agent-v1" });
+  const session = sessions[1].delegation.responses;
   assert.deepEqual(
     session.tools.map((t) => t.name),
     ["public_search", "browse", "open_shell", "start_task"],

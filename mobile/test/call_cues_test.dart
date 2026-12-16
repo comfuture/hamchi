@@ -19,39 +19,21 @@ void main() {
           return null;
         });
   });
-  testWidgets('single greeting follows connection chime', (tester) async {
-    final cues = CallCues()..start();
-    Future<void> greet() async {
-      calls.add('hello');
-    }
-
-    cues.connected(greet);
-    cues.connected(greet);
-    await tester.pump();
-    expect(calls, ['ring', 'connected']);
-    await tester.pump(const Duration(milliseconds: 320));
-    cues.stop();
-    expect(calls, ['ring', 'connected', 'hello', 'stop']);
-  });
-  testWidgets('cancel, failure or user speech suppresses the greeting', (
+  testWidgets('play one connection cue and suppress it after close', (
     tester,
   ) async {
-    for (final action in ['cancel', 'fail', 'speech']) {
-      calls.clear();
-      final cues = CallCues()..start();
-      if (action == 'fail') cues.stop();
-      cues.connected(() async {
-        calls.add('hello');
-      });
-      if (action == 'speech') {
-        cues.speechStarted();
-      } else {
-        cues.stop();
-      }
-      await tester.pump();
-      await tester.pump(const Duration(seconds: 1));
-      cues.stop();
-      expect(calls, ['ring', if (action != 'fail') 'connected', 'stop']);
-    }
+    final cues = CallCues()..start();
+    await cues.connected();
+    await cues.connected();
+    cues.stop();
+    await tester.pump();
+    expect(calls, ['ring', 'connected', 'stop']);
+    calls.clear();
+    final failed = CallCues()
+      ..start()
+      ..stop();
+    await failed.connected();
+    await tester.pump();
+    expect(calls, ['ring', 'stop']);
   });
 }

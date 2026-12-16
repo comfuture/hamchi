@@ -10,34 +10,19 @@ void main() {
     (tester) async {
       final s = CallSession();
       expect(s.connected, isFalse);
-      s.record({'type': 'session.created'});
-      s.record({'type': 'input_audio_buffer.speech_started', 'item_id': 'one'});
-      s.record({
-        'type': 'response.output_audio_transcript.delta',
-        'item_id': 'two',
-        'delta': '안',
+      s.record({'type': 'session.started'});
+      void part(String role, int start, String text) => s.record({
+        'type': 'session.${role}_transcript.delta',
+        'start_ms': start,
+        'end_ms': start + 200,
+        'delta': text,
       });
-      s.record({
-        'type': 'response.output_audio_transcript.done',
-        'item_id': 'two',
-        'transcript': '안녕하세요',
-      });
-      s.record({
-        'type': 'conversation.item.input_audio_transcription.completed',
-        'item_id': 'one',
-        'transcript': '반가워',
-      });
-      s.record({
-        'type': 'response.output_audio_transcript.delta',
-        'item_id': 'three',
-        'delta': '일부',
-      });
+      part('output', 600, '안');
+      part('output', 800, '녕하세요');
+      part('input', 200, '반가워');
+      part('output', 3000, '일부');
       s.finish();
-      s.record({
-        'type': 'response.output_audio_transcript.delta',
-        'item_id': 'three',
-        'delta': '늦은 전사',
-      });
+      part('output', 3200, '늦은 전사');
       expect(s.turns.map((e) => e['content']), ['반가워', '안녕하세요', '일부']);
       expect(s.summary.containsKey('content'), false);
       expect(s.key, isNot(CallSession().key));

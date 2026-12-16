@@ -76,7 +76,14 @@ export default {
       const body = JSON.parse(raw);
       if (path === "/messaging")
         return reply(await registerDevice(env, vault, body));
-      if (path === "/voice") return reply(await voice(env, body));
+      if (path === "/voice") {
+        if (!body.sdp)
+          return reply(
+            { error: "새 통화 기능을 사용하려면 앱을 업데이트해 주세요." },
+            426,
+          );
+        return reply(await voice(env, body));
+      }
       if (path === "/memory") return reply(await extractMemory(env, body));
       if (path === "/tasks") {
         const data = await jobRequest(env, access, body);

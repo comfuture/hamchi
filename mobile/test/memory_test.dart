@@ -52,12 +52,12 @@ void main() {
     final later = DateTime.now().add(const Duration(days: 10));
     expect(memory.recall('안녕', now: later), isNot(contains('설악산')));
     expect(memory.recall('캠핑', now: later), contains('설악산'));
-    await memory.setVoice('cedar');
+    await memory.setVoice('meridian');
     await memory.setInstructions('짧게');
     final same = AgentMemory(prefs, 'first', extract);
     expect(same.summary, memory.summary);
     expect(same.request(messages)['instructions'], '짧게');
-    expect(same.voice, 'cedar');
+    expect(same.voice, 'meridian');
     expect(AgentMemory(prefs, 'second', extract).summary, isEmpty);
     await same.setSummary('수정했어요');
     expect(same.recall('캠핑'), '요약 · 수정했어요');
@@ -123,11 +123,12 @@ void main() {
       FlutterSecureStorage.setMockInitialValues({});
       final archive = CallArchive(prefs, 'first');
       final session = CallSession()
-        ..record({'type': 'session.created'})
+        ..record({'type': 'session.started'})
         ..record({
-          'type': 'response.output_audio_transcript.done',
-          'item_id': 'r',
-          'transcript': '안녕하세요!',
+          'type': 'session.output_transcript.delta',
+          'start_ms': 0,
+          'end_ms': 200,
+          'delta': '안녕하세요!',
         })
         ..finish();
       await archive.save(session);
@@ -145,8 +146,8 @@ void main() {
       await tap('저장');
       expect(memory.summary, '바꾼 요약');
       await tap('통화 음성');
-      await tap('Marin');
-      expect(memory.voice, 'marin');
+      await tap('Gleam');
+      expect(memory.voice, 'gleam');
       await tester.pageBack();
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));

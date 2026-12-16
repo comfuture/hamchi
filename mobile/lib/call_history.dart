@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'api.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'style.dart';
+import 'voice_turns.dart';
 
 String callDuration(int seconds) =>
     '${(seconds ~/ 60).toString().padLeft(2, '0')}:${(seconds % 60).toString().padLeft(2, '0')}';
@@ -14,13 +15,11 @@ class CallSession {
   final key =
       'call.${base64UrlEncode(List.generate(18, (_) => _random.nextInt(256)))}';
   static final _random = Random.secure();
-  final _items = <String, Json>{};
+  final _speech = VoiceTurns();
   DateTime? _start;
   bool _finished = false;
   bool get connected => _start != null;
-  List<Json> get turns => _items.values
-      .where((m) => (m['content'] as String).trim().isNotEmpty)
-      .toList();
+  List<Json> get turns => _speech.messages;
   Json get summary => {
     'call': key,
     'time': _start!.millisecondsSinceEpoch,
@@ -28,39 +27,15 @@ class CallSession {
     'count': turns.length,
   };
 
-  // Transcription can finish after the assistant has already replied.
-  // Reserve each item's position as soon as speech starts.
   void record(Json e) {
     if (_finished) return;
-    final type = e['type'];
-    if (type == 'session.created') {
+    if (e['type'] == 'session.started') {
       _start ??= DateTime.now();
       elapsed.start();
-      return;
+    } else {
+      _speech.add(e);
     }
-    final id = e['item_id'] ?? e['item']?['id'];
-    if (id is! String) return;
-    String? role;
-    switch (type) {
-      case 'conversation.item.added':
-      case 'conversation.item.created':
-        role = e['item']['role'];
-      case 'input_audio_buffer.speech_started':
-      case 'input_audio_buffer.committed':
-      case 'conversation.item.input_audio_transcription.delta':
-      case 'conversation.item.input_audio_transcription.completed':
-        role = 'user';
-      case 'response.output_audio_transcript.delta':
-      case 'response.output_audio_transcript.done':
-        role = 'assistant';
-    }
-    if (role != 'user' && role != 'assistant') return;
-    final turn = _items.putIfAbsent(id, () => {'role': role, 'content': ''});
-    if (e['delta'] is String) turn['content'] += e['delta'];
-    if (e['transcript'] is String) turn['content'] = e['transcript'];
   }
-
-  void discard(String itemId) => _items.remove(itemId);
 
   void finish() {
     _finished = true;

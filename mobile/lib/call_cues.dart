@@ -45,8 +45,7 @@ Uint8List callSound({required bool ringing}) {
 
 class CallCues {
   static const _audio = MethodChannel('hamchi/tones');
-  bool _closed = false, _ready = false, _startedSpeaking = false;
-  void speechStarted() => _startedSpeaking = true;
+  bool _closed = false, _ready = false;
 
   Future<void> _play(String name) async {
     try {
@@ -65,12 +64,10 @@ class CallCues {
     if (!_closed && !_ready) unawaited(_play('ring'));
   }
 
-  Future<void> connected(Future<void> Function() greet) async {
+  Future<void> connected() async {
     if (_closed || _ready) return;
     _ready = true;
     await _play('connected');
-    await Future<void>.delayed(const Duration(milliseconds: 320));
-    if (!_closed && !_startedSpeaking) await greet();
   }
 
   void stop() {

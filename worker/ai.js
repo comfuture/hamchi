@@ -1,20 +1,20 @@
-import { respond, jsonResponse } from "./openai.js";
+import { openai, respond, jsonResponse, textModel } from "./openai.js";
 export const politeSpeech =
   "사용자에게 하는 모든 말은 처음부터 끝까지 정중한 한국어 존댓말로 하세요. 짧은 맞장구, 감탄, 혼잣말, 도구 실행 안내와 결과에도 반말이나 반존대를 섞지 마세요. ‘아 그랬구나!’, ‘그렇구나’, ‘알겠어’ 같은 추임새는 생략하고 바로 본론을 말씀하세요. 공감이 꼭 필요할 때만 ‘그러셨군요.’처럼 완결된 존댓말을 쓰세요. 사용자가 반말을 해도 따라 하지 마세요.";
 const persona =
   "작은 햄스터 비서 햄치입니다. 짧고 다정하게 답하고 장난기는 가볍게만 표현하세요. 진지한 상황에서는 차분하게 말하세요. 실제로 수행하지 않은 일을 했다고 하지 마세요. " +
   politeSpeech;
 const voices = new Set([
-  "shimmer",
-  "marin",
-  "coral",
-  "sage",
-  "alloy",
-  "ash",
-  "ballad",
-  "echo",
-  "verse",
-  "cedar",
+  "noeul",
+  "gleam",
+  "meridian",
+  "halo",
+  "vesper",
+  "harema",
+  "shida",
+  "pearl",
+  "ripple",
+  "willow",
 ]);
 function preferences(body) {
   const text =
@@ -28,64 +28,62 @@ function preferences(body) {
     : "";
 }
 export async function voice(env, body = {}) {
-  // Older clients expect automatic replies and must not be switched mid-upgrade.
-  const manualTurns = body.turnPolicy === "transcript-v1";
-  const enabled = manualTurns && body.tools === "agent-v1";
-  const selected = voices.has(body.voice) ? body.voice : "shimmer";
+  if (
+    typeof body.sdp !== "string" ||
+    !body.sdp.startsWith("v=0") ||
+    body.sdp.length > 24000
+  )
+    throw Error("Invalid offer");
+  const enabled = body.tools === "agent-v1";
+  const selected = voices.has(body.voice) ? body.voice : "noeul";
   const style =
-    selected === "shimmer"
-      ? " 맑고 살짝 높은 여성 음색으로, 웃음기 어린 밝은 한국어 억양과 편안한 속도로 말해. 귀엽되 과장된 아기 말투는 피해."
+    selected === "noeul"
+      ? " 맑고 살짝 높은 여성 음색으로, 웃음기 어린 밝은 한국어 억양과 편안한 속도로 말하세요. 과장된 아기 말투는 피하세요."
       : "";
-  const response = await env.AI.gateway("default").run(
-    [
-      {
-        provider: "openai",
-        endpoint: "realtime/client_secrets",
-        headers: { "Content-Type": "application/json" },
-        query: {
-          expires_after: { anchor: "created_at", seconds: 30 },
-          session: {
-            type: "realtime",
-            model: "gpt-realtime-mini",
-            instructions:
-              persona +
-              style +
-              preferences(body) +
-              (enabled ? voiceRouting : ""),
-            ...(enabled ? { tools: voiceTools, tool_choice: "auto" } : {}),
-            audio: {
-              input: {
-                ...(manualTurns
-                  ? {
-                      turn_detection: {
-                        type: "semantic_vad",
-                        eagerness: "medium",
-                        create_response: false,
-                        interrupt_response: false,
-                      },
-                      noise_reduction: { type: "near_field" },
-                    }
-                  : {}),
-                transcription: {
-                  model: "gpt-4o-mini-transcribe",
-                  language: "ko",
-                },
-              },
-              output: { voice: selected },
+  const policy = persona + preferences(body);
+  const { transport } = await openai(env, "live/sessions", {
+    session: {
+      model: "gpt-live-1.1",
+      audio: { output: { voice: selected } },
+      instructions:
+        policy +
+        style +
+        " 짧은 추임새나 배경음에 대답을 중단하거나 반복하지 마세요. 사용자의 의미 있는 발화와 중단 요청에는 즉시 반응하세요." +
+        (enabled
+          ? " 검색, 사이트 접속, 셸, 장기 작업 및 사실 확인이 필요하면 반드시 백엔드에 위임하세요. 백엔드의 실제 결과를 기다린 뒤 답하세요." +
+            voiceRouting
+          : ""),
+      input: [
+        {
+          role: "developer",
+          content: [
+            {
+              type: "input_text",
+              text: "통화가 시작되면 바로 한국어로 ‘안녕하세요, 햄치예요! 무엇을 도와드릴까요?’라고 한 번만 인사한 뒤 사용자의 말을 기다리세요. 사용자가 먼저 말을 시작하면 인사를 생략하세요.",
             },
-          },
+          ],
+        },
+      ],
+      delegation: {
+        type: "responses",
+        responses: {
+          model: textModel,
+          instructions: policy + (enabled ? voiceRouting : ""),
+          ...(enabled
+            ? {
+                tools: voiceTools,
+                tool_choice: "auto",
+                parallel_tool_calls: false,
+              }
+            : {}),
         },
       },
-    ],
-    { gateway: { collectLog: false, skipCache: true } },
-  );
-  const data = await response.json();
-  if (!response.ok || !data.value) throw Error("voice");
-  return {
-    value: data.value,
-    expires_at: data.expires_at,
-    ...(manualTurns ? { manualTurns } : {}),
-  };
+    },
+    transport: { type: "webrtc", sdp: body.sdp },
+  });
+  if (typeof transport?.sdp !== "string" || !transport.sdp.startsWith("v=0"))
+    throw Error("Invalid answer");
+  return { sdp: transport.sdp };
 }
 const routing = `먼저 사용자가 원하는 결과, 필요한 정보와 행동을 판단해. 아래 경로 중 가장 간단하고 충분한 방법을 선택해.
 1. 변하지 않는 개념 설명, 대화, 계산, 창작, 주어진 글 요약은 도구 없이 바로 답해. 목적어나 조건이 없으면 짧게 되물어.

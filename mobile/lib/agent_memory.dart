@@ -5,16 +5,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'api.dart' show Json;
 
 const voiceNames = {
-  'shimmer': '햇살 스타일 · Shimmer',
-  'marin': 'Marin',
-  'coral': 'Coral',
-  'sage': 'Sage',
-  'alloy': 'Alloy',
-  'ash': 'Ash',
-  'ballad': 'Ballad',
-  'echo': 'Echo',
-  'verse': 'Verse',
-  'cedar': 'Cedar',
+  'noeul': '햇살 스타일 · Noeul',
+  'gleam': 'Gleam',
+  'meridian': 'Meridian',
+  'halo': 'Halo',
+  'vesper': 'Vesper',
+  'harema': 'Harema',
+  'shida': 'Shida',
+  'pearl': 'Pearl',
+  'ripple': 'Ripple',
+  'willow': 'Willow',
 };
 
 String _clip(String text, int max) =>
@@ -42,7 +42,7 @@ class AgentMemory extends ChangeNotifier {
   bool retryPending = false;
   int _revision = 0;
   String get voice =>
-      voiceNames.containsKey(_state['voice']) ? _state['voice'] : 'shimmer';
+      voiceNames.containsKey(_state['voice']) ? _state['voice'] : 'noeul';
   String get summary => _state['summary'] ?? '';
   String get instructions => _state['instructions'] ?? '';
   List<Json> get threads => ((_state['threads'] ?? []) as List).cast<Json>();

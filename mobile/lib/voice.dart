@@ -1,22 +1,18 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
-import 'package:http/http.dart' as http;
 import 'api.dart';
 import 'call_history.dart';
 import 'call_cues.dart';
-import 'voice_turns.dart';
 import 'voice_functions.dart';
 
 class Call {
   Call(this.api, this.status, this.session, {VoiceExecutor? execute})
     : functions = execute == null ? null : VoiceFunctions(execute);
   final VoiceFunctions? functions;
-  Future<void> _tools(Json response) async {
-    final turn = turns.turn;
-    final outputs = await functions!.run(response);
-    if (closed || outputs.isEmpty) return;
-    await _send(turns.report(turn, outputs));
+  Future<void> _tools(List<Json> calls) async {
+    final events = await functions!.run(calls);
+    if (!closed && events.isNotEmpty) await _send(events);
   }
 
   final Api api;
@@ -30,8 +26,15 @@ class Call {
   final cues = CallCues();
   Timer? timer, connectTimer;
 
-  final turns = VoiceTurns();
-  bool manualTurns = false;
+  Timer? _speech;
+  void _speaking(String label) {
+    _speech?.cancel();
+    status(label);
+    _speech = Timer(const Duration(milliseconds: 1400), () {
+      if (!closed) status('듣고 있어요');
+    });
+  }
+
   Future<void> _outbox = Future<void>.value();
 
   Future<void> _send(List<Json> events) {
@@ -48,13 +51,6 @@ class Call {
             status('연결이 끊어졌어요');
           }
         });
-  }
-
-  Future<void> _greet() async {
-    const greeting =
-        '밝고 다정한 한국어로 “안녕하세요, 햄치예요! 무엇을 도와드릴까요?”라고 한 번만 짧게 인사한 뒤 사용자의 말을 기다려 주세요.';
-    final event = turns.greet(greeting);
-    if (!closed && event != null) await _send([event]);
   }
 
   Future<void> start() async {
@@ -100,61 +96,38 @@ class Call {
     channel = data;
     channel!.onMessage = (m) {
       if (closed) return;
-      final event = jsonDecode(m.text);
-      final id = event['item_id'] ?? event['item']?['id'];
-      if (manualTurns) {
-        final events = turns.receive(event);
-        if (events.isNotEmpty) unawaited(_send(events));
-        if (id is String && turns.ignored.contains(id)) {
-          session.discard(id);
-          if (!turns.speaking && !turns.listening) status('듣고 있어요');
-          return;
-        }
-      }
+      if (m.isBinary) return;
+      final event = jsonDecode(m.text) as Json;
       session.record(event);
       switch (event['type']) {
-        case 'session.created':
+        case 'session.started':
           connectTimer?.cancel();
           status('통화 연결됨');
-          unawaited(cues.connected(_greet));
-          break;
-        case 'response.created':
-          cues.speechStarted();
-          break;
-        case 'input_audio_buffer.speech_started':
-          cues.speechStarted();
-          if (!manualTurns || !turns.speaking) status('말씀하세요');
-          break;
-        case 'input_audio_buffer.speech_stopped':
-          if (!manualTurns || !turns.speaking) status('생각하는 중');
-          break;
-        case 'conversation.item.input_audio_transcription.completed':
-          if (manualTurns && !turns.listening) status('생각하는 중');
-        case 'output_audio_buffer.started':
-        case 'response.output_audio_transcript.delta':
-          status('햄치가 말하는 중');
-          break;
-        case 'output_audio_buffer.stopped':
-          if (!manualTurns || !turns.speaking) status('듣고 있어요');
-          break;
-        case 'response.done':
-          if (functions != null &&
-              manualTurns &&
-              event['response']['status'] == 'completed' &&
-              (event['response']['output'] as List).any(
-                (m) => m['type'] == 'function_call',
-              )) {
+          unawaited(cues.connected());
+        case 'session.input_transcript.delta':
+          _speaking('말씀하세요');
+        case 'session.output_transcript.delta':
+          _speaking('햄치가 말하는 중');
+        case 'session.delegation.created':
+          _speech?.cancel();
+          status('생각하는 중');
+        case 'response.event':
+          final calls = functions?.receive(event);
+          if (calls != null && calls.isNotEmpty) {
+            _speech?.cancel();
             status('도구를 사용하는 중');
-            unawaited(_tools(event['response']));
-            break;
+            unawaited(_tools(calls));
+          } else if (event['event']?['type'] == 'response.failed') {
+            _speaking('도구 처리 오류');
           }
-          if (manualTurns && !turns.speaking && !turns.listening) {
-            status('듣고 있어요');
-          }
-          break;
+        case 'session.closed':
+          unawaited(close());
+          status('통화가 끝났어요');
         case 'error':
+          if (!session.connected || event['error']?['fatal'] == true) {
+            unawaited(close());
+          }
           status('음성 처리 오류');
-          break;
       }
     };
     peer.onConnectionState = (s) {
@@ -168,27 +141,16 @@ class Call {
     final offer = await peer.createOffer();
     await peer.setLocalDescription(offer);
     if (closed) return;
-    final key = await api.post('/voice', {
-      'turnPolicy': 'transcript-v1',
+    final answer = await api.post('/voice', {
+      'sdp': offer.sdp,
       if (functions != null) 'tools': 'agent-v1',
       'voice': api.memory.voice,
       'instructions': api.memory.instructions,
     });
     if (closed) return;
-    manualTurns = key['manualTurns'] == true;
-    final r = await http
-        .post(
-          Uri.https('api.openai.com', '/v1/realtime/calls'),
-          body: offer.sdp,
-          headers: {
-            'Authorization': 'Bearer ${key['value']}',
-            'Content-Type': 'application/sdp',
-          },
-        )
-        .timeout(const Duration(seconds: 18));
-    if (closed) return;
-    if (r.statusCode != 201 && r.statusCode != 200) throw Exception('Realtime');
-    await peer.setRemoteDescription(RTCSessionDescription(r.body, 'answer'));
+    await peer.setRemoteDescription(
+      RTCSessionDescription(answer['sdp'], 'answer'),
+    );
     if (closed) return;
     await Helper.setSpeakerphoneOn(false);
     if (closed) return;
@@ -211,6 +173,7 @@ class Call {
     if (closed) return;
     closed = true;
     connectTimer?.cancel();
+    _speech?.cancel();
     cues.stop();
     session.finish();
     timer?.cancel();
