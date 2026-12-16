@@ -110,7 +110,10 @@ const tools = [
     "public_search",
     "웹 자료 조사, 시의성 있는 질문 및 출처 확인. 검색 의도를 보존한 독립적인 질문을 작성한다. " +
       searchLanguage,
-    { query: { type: "string" } },
+    {
+      query: { type: "string" },
+      lang: { type: "string", description: "검색 자료 언어 코드 또는 any" },
+    },
   ),
   tool("browse", "사용자가 원한 화면 열기 또는 사이트 안에서 직접 검색하기.", {
     site: { type: "string", enum: sites },
@@ -138,8 +141,8 @@ const voiceTools = [
   }),
 ];
 
-export async function search(env, query, body = {}) {
-  const pages = await lookup(env, query);
+export async function search(env, query, body = {}, lang) {
+  const pages = await lookup(env, query, lang);
   if (pages === null) return openaiSearch(env, query, body);
   if (!pages.length)
     return {
@@ -183,8 +186,8 @@ export async function search(env, query, body = {}) {
   return { mode: "search", text: clipped(data.answer, 6000), sources };
 }
 
-export async function taskSearch(env, query) {
-  const pages = await lookup(env, query);
+export async function taskSearch(env, query, lang) {
+  const pages = await lookup(env, query, lang);
   if (pages !== null)
     return pages.length
       ? { output: evidence(pages) }
@@ -232,7 +235,7 @@ async function openaiSearch(env, query, body) {
 // Decompose the deliverable before selecting a transport. Counting model
 // tool_calls is insufficient: the second action may depend on the first.
 const planning = `사용자의 최신 요청과 앞 대화를 읽고, 완료에 필요한 실제 외부 작업을 빠짐없이 순서대로 분해해. 백그라운드라는 단어가 없어도 목표를 이루기 위해 필요한 일을 전부 고려해. 다음 JSON 객체로만 응답해.
-{"workload":"direct|single|dependent|multi_source|iterative|execution","steps":[{"type":"search|read|shell|verify|repeat","query":"수행할 동작이나 검색어 또는 URL","site":"web|wiki|github|npm|naver","newTab":false}],"goal":"독립적으로 이해되는 작업 요청","answer":"외부 도구가 필요 없을 때 사용자에게 보낼 최종 답변"}
+{"workload":"direct|single|dependent|multi_source|iterative|execution","steps":[{"type":"search|read|shell|verify|repeat","query":"수행할 동작이나 검색어 또는 URL","lang":"search일 때 필수인 자료 언어","site":"web|wiki|github|npm|naver","newTab":false}],"goal":"독립적으로 이해되는 작업 요청","answer":"외부 도구가 필요 없을 때 사용자에게 보낼 최종 답변"}
 - 이어서 탐색할 때는 기존 탭을 사용해. 네이버에서 검색은 single read, site=naver, query=검색어야. 새 탭을 명시한 경우에만 newTab=true로 해.
 - workload부터 정해. 외부 동작 없음은 direct, 조회 1번은 single, 조회 뒤 계산 등 후속 실행은 dependent, 독립 자료 비교는 multi_source, 반복 검증은 iterative, 셸과 코드 실행은 execution이야.
 - 도구 없이 설명, 창작, 일상 대화, 단순 산수, 개념 비교가 가능하거나 추가 질문이 필요하면 steps를 비우고 answer에 답해. 방법을 묻는 설명과 실제 실행을 구분해. 로그인이나 키 입력을 원하면 사용자가 지정한 사이트의 공개 HTTPS 로그인 화면만 single read로 열어. 인증은 사용자가 보안 입력 카드에서 직접 승인해. 채팅으로 인증정보를 요구하거나 도구에 전달하지 마. 다른 상태 변경은 실행하지 말고 한계를 설명해.
@@ -279,7 +282,7 @@ export function routePlan(plan, request = "") {
   const { type, site, query } = steps[0];
   if (!clipped(query, 800)) throw Error("query");
   return type === "search"
-    ? { mode: "search", query: clipped(query, 800) }
+    ? { mode: "search", query: clipped(query, 800), lang: steps[0].lang }
     : {
         mode: "browser",
         task: {
@@ -304,7 +307,7 @@ async function planChat(env, body, messages) {
   return measured(
     result,
     decision.mode === "search"
-      ? await search(env, decision.query, body)
+      ? await search(env, decision.query, body, decision.lang)
       : decision,
   );
 }
@@ -312,7 +315,7 @@ export async function chat(env, body) {
   if (body.tool === "public_search") {
     const query = clipped(body.query, 800);
     if (!query) throw Error("Missing search query");
-    return search(env, query, body);
+    return search(env, query, body, body.lang);
   }
   if (
     body.agent === true &&
@@ -372,12 +375,15 @@ export async function chat(env, body) {
   const result = await respond(env, messages, options);
   const action = result.output.find((item) => item.type === "function_call");
   if (action && !body.observation) {
-    const { site, query, newTab } = JSON.parse(action.arguments);
+    const { site, query, newTab, lang } = JSON.parse(action.arguments);
     if (typeof query !== "string" || !query.trim()) throw Error("Bad query");
 
     if (action.name === "public_search") {
       try {
-        return measured(result, await search(env, query.slice(0, 800), body));
+        return measured(
+          result,
+          await search(env, query.slice(0, 800), body, lang),
+        );
       } catch {
         return {
           mode: "error",

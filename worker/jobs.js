@@ -67,7 +67,7 @@ async function execute(env, owner, action) {
   if (!(await env.VAULT.getByName("budget").allow(...limit)))
     return { failed: true, output: "도구 일일 한도에 도달했어요." };
   if (tool === "browser") return readPublicPage(env, input);
-  return taskSearch(env, input.slice(0, 800));
+  return taskSearch(env, input.slice(0, 800), action.lang);
 }
 
 export class AgentJob extends WorkflowEntrypoint {

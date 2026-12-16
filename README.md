@@ -87,7 +87,12 @@ API 커넥터에는 계정 조회용 GET 주소, MCP에는 HTTPS 서버 주소�
 
 Worker 한 개에 Workers AI, Browser Run, SQLite Durable Objects, Workflows, 정적 에셋을 바인딩합니다. Node.js 24 환경에서 검증했습니다. 최초 빌드에는 linux/arm64 컨테이너를 실행할 수 있는 Docker가 필요합니다. `worker/build-python.sh`가 별도 읽기 전용 디스크를 만들고 `prepare-shell.mjs`가 이미지와 각 조각의 SHA-256을 `python-image.json`과 비교합니다. 이미 검증된 에셋이 있으면 Docker 빌드를 생략합니다. 설치별 셸 Durable Object는 도구 디스크만 SQLite에 캐시하고 마지막 시작 후 7일이 지나면 캐시 테이블을 삭제합니다. AI Gateway `default`의 Provider Keys에 OpenAI 키를 `default` 별칭으로 등록하세요. 모든 OpenAI 호출은 이 키를 지정하고 `cf-aig-no-wholesale: true`로 Unified Billing 전환을 차단합니다. 채팅, 검색 요약, 메모리, 장기 작업 및 통화 중 도구 판단은 `gpt-6.1-terra`, 음성은 `gpt-live-1.1`을 사용합니다. 신규 환경에서는 `worker/wrangler.jsonc`의 Worker 이름을 본인 환경에 맞게 바꾸세요.
 
-공개 웹 검색은 [Cloudflare Web Search](https://developers.cloudflare.com/web-search/providers/)에서 한글을 포함한 검색어는 Linkup, 나머지는 Ceramic으로 보냅니다. 한영 혼합 검색은 Linkup을 사용합니다. 기본 Gateway에 해당 제공자 키가 없으면 계정의 AI Gateway 선불 크레딧에서 검색료가 차감됩니다. 공개 검색어만 전달하며 Gateway 로그 설정이 적용됩니다. 최대 5개 결과의 설명을 각각 480자로 제한합니다. 채팅과 통화는 Terra가 참고한 출처를 표시하고, 장기 작업은 다음 계획 단계에서 검색 자료를 직접 읽습니다. 잔액 부족 오류(`402 web_search_payment_required`)에 한해 OpenAI BYOK 웹 검색을 최대 한 번 사용하므로 더 높은 검색료가 발생할 수 있습니다. 빈 결과나 다른 오류에는 유료 검색을 반복하지 않습니다.
+공개 검색에는 [DeepSeek 독립 검색 API](https://api-docs.deepseek.com/guides/search/)를 사용합니다. AI Gateway `default`의 Provider Keys에 DeepSeek 키를 `hamchi` 별칭으로 등록하세요. Worker가 저장된 키로 `v1/tools/search`를 호출합니다. 검색어와 언어 조건만 전달하고 채팅 이력과 사용자 설정을 보내지 않습니다. DeepSeek 호출은 자체 계정 잔액을 사용하며 오류나 빈 결과에 다른 유료 검색을 반복하지 않습니다.
+
+- 채팅과 통화의 `public_search` 도구 및 장기 작업의 `search` 단계는 매번 자료 언어 `lang`을 지정합니다. 답변 언어와 별개로 한국어는 `ko`, 일본어는 `ja`, 한영 자료는 `ko,en`처럼 두 글자 언어 코드를 최대 세 개까지 지정합니다. `any`를 고르면 언어를 제한하지 않습니다. Worker가 검색어에 언어 연산자를 한 번만 붙입니다.
+- 영어 단독(`en`) 검색 중 한글 없는 검색어는 [Cloudflare Web Search의 Ceramic](https://developers.cloudflare.com/web-search/providers/)으로 보냅니다. 이 경로는 영어 검색어로 자료를 찾으며 언어 필터를 보장하지 않습니다. 예전 앱과 진행 중인 작업이 `lang`을 생략하면 한글 포함 여부에 따라 한국어 또는 영어로 처리합니다.
+- Ceramic은 제공자 키가 없으면 AI Gateway의 선불 잔액을 사용합니다. 이 잔액이 부족한 경우(`402 web_search_payment_required`)에만 기존 OpenAI BYOK 웹 검색을 한 번 시도하며 추가 요금이 발생할 수 있습니다.
+- URL이 중복되지 않는 HTTPS 자료를 최대 5개까지 사용하며 발췌는 각각 480자로 제한합니다. 채팅과 통화는 Terra가 참고한 출처를 표시하고, 장기 작업은 다음 계획 단계에서 자료를 직접 읽습니다.
 
 ```sh
 cd worker

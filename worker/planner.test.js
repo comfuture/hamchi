@@ -110,3 +110,15 @@ test("task planner knows networked Python capabilities and per-command isolation
   assert.match(prompt, /공개 웹 HTTP·HTTPS/);
   assert.match(prompt, /명령마다 파일이 초기화/);
 });
+
+test("task planning keeps the chosen source language in the action and history", async () => {
+  const action = await decide(
+    model('{"tool":"search","input":"Tokyo","lang":"ja"}', (req) => {
+      assert.match(req.input[0].content, /lang을 반드시/);
+      assert.equal(JSON.parse(req.input[1].content).history[0].lang, "ko");
+    }),
+    [{ message: "추가 조사" }, { tool: "search", input: "도쿄", lang: "ko" }],
+    false,
+  );
+  assert.equal(action.lang, "ja");
+});

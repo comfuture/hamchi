@@ -1,12 +1,22 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chat, voice, extractMemory, search, taskSearch } from "./ai.js";
-function mockModel(answer) {
+function mockModel(answer, deepseek) {
   return {
     AI: {
       gateway: (id) => ({
         run: async ([req], options) => {
           assert.equal(id, "default");
+          if (req.provider === "deepseek") {
+            assert.equal(req.endpoint, "v1/tools/search");
+            assert.equal(req.headers["cf-aig-byok-alias"], "hamchi");
+            assert.equal(options.extraHeaders["cf-aig-byok-alias"], "hamchi");
+            assert.equal(req.headers["cf-aig-no-wholesale"], "true");
+            assert.equal(options.gateway.collectLog, false);
+            assert.equal(options.gateway.skipCache, true);
+            return deepseek(req.query);
+          }
+          assert.equal(req.provider, "openai");
           assert.equal(req.endpoint, "responses");
           assert.equal(req.query.model, "gpt-6.1-terra");
           assert.equal(req.query.store, false);
@@ -61,6 +71,7 @@ test("offer search and browsing separately and prevent recursive browsing", asyn
     input.tools.map((t) => t.name),
     ["public_search", "browse"],
   );
+  assert.deepEqual(input.tools[0].parameters.required, ["query", "lang"]);
   assert.equal(input.input.at(-1).role, "user");
   assert.equal(options.gateway.collectLog, false);
   assert.equal(requests[1].input.tools, undefined);
@@ -248,41 +259,43 @@ test("only capable calls receive Live backend function schemas", async () => {
       (t) => t.type === "function" && t.parameters.type === "object",
     ),
   );
+  assert.deepEqual(session.tools[0].parameters.required, ["query", "lang"]);
   assert.match(session.instructions, /www\.naver\.com/);
   assert.doesNotMatch(session.instructions, /도구를 사용할 수 없어/);
 });
 
-test("Linkup is billed separately and citations can only select returned HTTPS pages", async () => {
+test("DeepSeek receives public terms only and citations can only select returned HTTPS pages", async () => {
   let summaries = 0;
-  const env = mockModel((req) => {
-    summaries++;
-    assert.equal(req.tools, undefined);
-    const input = JSON.parse(req.input[1].content);
-    assert.equal(input.pages.length, 1);
-    assert.equal(input.pages[0].description.length, 480);
-    return message(
-      JSON.stringify({
-        answer: "근거",
-        sources: [1, 1, 999, "https://invalid.example"],
-      }),
-    );
-  });
-  env.AI.websearch = async (request) => {
-    assert.deepEqual(request, {
-      provider: "linkup",
-      gatewayId: "default",
-      query: "달",
-      limit: 5,
-    });
-    return Response.json({
-      items: [
-        "file:///tmp",
-        "https://a:b@example.org/",
-        "https://example.org/#one",
-        "https://example.org/#two",
-      ].map((url) => ({ url, title: "달", description: "x".repeat(8000) })),
-    });
-  };
+  const env = mockModel(
+    (req) => {
+      summaries++;
+      assert.equal(req.tools, undefined);
+      const input = JSON.parse(req.input[1].content);
+      assert.equal(input.pages.length, 1);
+      assert.equal(input.pages[0].description.length, 480);
+      return message(
+        JSON.stringify({
+          answer: "근거",
+          sources: [1, 1, 999, "https://invalid.example"],
+        }),
+      );
+    },
+    (request) => {
+      assert.deepEqual(request, {
+        query: "달 lang:ko",
+        count: 5,
+        need_content: false,
+      });
+      return Response.json({
+        results: [
+          "file:///tmp",
+          "https://a:b@example.org/",
+          "https://example.org/#one",
+          "https://example.org/#two",
+        ].map((url) => ({ url, title: "달", summary: "x".repeat(8000) })),
+      });
+    },
+  );
   assert.deepEqual(await search(env, "달", { instructions: "private" }), {
     mode: "search",
     text: "근거",
@@ -313,56 +326,100 @@ test("empty, failed or ungrounded searches do not trigger a second paid lookup",
   assert.equal(calls, 1);
 });
 
-test("route by public terms across agent chat, voice and tasks without rewriting or double billing", async () => {
+test("explicit source language survives chat plans, tool calls, voice and tasks", async () => {
   const requests = [];
-  const env = mockModel((req) => {
-    if (req.input[0].content.includes("workload")) {
-      assert.match(req.input[0].content, /한글을 유지/);
-      return message(
-        JSON.stringify({
-          workload: "single",
-          steps: [{ type: "search", query: "Flutter 설치" }],
-        }),
+  const page = { url: "https://example.org/", title: "docs", snippet: "출처" };
+  const env = mockModel(
+    (req) => {
+      if (req.input[0].content.includes("workload")) {
+        assert.match(req.input[0].content, /lang을 반드시/);
+        return message(
+          JSON.stringify({
+            workload: "single",
+            steps: [{ type: "search", query: "Flutter", lang: "ko" }],
+          }),
+        );
+      }
+      if (req.tools)
+        return {
+          output: [
+            {
+              type: "function_call",
+              name: "public_search",
+              arguments: JSON.stringify({ query: "Flutter", lang: "ja" }),
+            },
+          ],
+        };
+      assert.equal(
+        JSON.parse(req.input[1].content).pages[0].description,
+        "출처",
       );
-    }
-    return message(JSON.stringify({ answer: "근거", sources: [1] }));
-  });
-  env.AI.websearch = async (request) => {
-    requests.push(request);
-    return Response.json({
-      items: [
-        { title: "docs", url: "https://example.org/docs", description: "설치" },
-      ],
-    });
+      return message(JSON.stringify({ answer: "근거", sources: [1] }));
+    },
+    ({ query }) => {
+      requests.push(["deepseek", query]);
+      return Response.json({ results: [page] });
+    },
+  );
+  env.AI.websearch = async ({ provider, query }) => {
+    requests.push([provider, query]);
+    return Response.json({ items: [{ ...page, description: page.snippet }] });
   };
-  const agent = await chat(env, {
-    agent: true,
-    messages: [{ role: "user", content: "Flutter 설치를 검색해 줘" }],
-  });
-  assert.equal(agent.mode, "search");
+  const messages = [{ role: "user", content: "Flutter 검색" }];
+  for (const agent of [true, false])
+    assert.equal((await chat(env, { agent, messages })).mode, "search");
+  await chat(env, { tool: "public_search", query: "달 lang:ko", lang: "any" });
+  await chat(env, { tool: "public_search", query: "Moon", lang: "ko,en" });
+  await taskSearch(env, "도쿄", "ja");
+  await taskSearch(env, "Cloudflare Workers", "en");
+  await taskSearch(env, "서울", "en");
+  // A voice client or a workflow entry created before lang was introduced.
   await chat(env, { tool: "public_search", query: " 서울시청 주소 " });
-  await chat(env, {
-    tool: "public_search",
-    query: "Cloudflare Durable Objects",
-    instructions: "한글로 답해 주세요",
-  });
   await taskSearch(env, "달".normalize("NFD"));
   await taskSearch(env, "Moon rotation");
-  assert.deepEqual(
-    requests.map(({ provider, query }) => [provider, query]),
-    [
-      ["linkup", "Flutter 설치"],
-      ["linkup", "서울시청 주소"],
-      ["ceramic", "Cloudflare Durable Objects"],
-      ["linkup", "달".normalize("NFD")],
-      ["ceramic", "Moon rotation"],
-    ],
+  assert.deepEqual(requests, [
+    ["deepseek", "Flutter lang:ko"],
+    ["deepseek", "Flutter lang:ja"],
+    ["deepseek", "달"],
+    ["deepseek", "Moon lang:ko,en"],
+    ["deepseek", "도쿄 lang:ja"],
+    ["ceramic", "Cloudflare Workers"],
+    ["deepseek", "서울 lang:en"],
+    ["deepseek", "서울시청 주소 lang:ko"],
+    ["deepseek", "달".normalize("NFD") + " lang:ko"],
+    ["ceramic", "Moon rotation"],
+  ]);
+});
+
+test("invalid options, empty and failed DeepSeek lookups never start a second paid search", async () => {
+  let count = 0;
+  const env = mockModel(
+    () => assert.fail("unexpected model call"),
+    () => {
+      count++;
+      return count === 1
+        ? Response.json({ results: [] })
+        : Response.json(
+            { error: { code: "web_search_payment_required" } },
+            { status: 402 },
+          );
+    },
   );
-  for (const req of requests)
-    assert.deepEqual(Object.keys(req).sort(), [
-      "gatewayId",
-      "limit",
-      "provider",
-      "query",
-    ]);
+  env.AI.websearch = () => assert.fail("unexpected search provider");
+  for (const lang of [
+    "ko site:example.org",
+    "lang:ko",
+    "en,ja,ko,fr",
+    null,
+    ["en"],
+    "",
+  ])
+    await assert.rejects(
+      taskSearch(env, "Flutter", lang),
+      /Invalid search language/,
+    );
+  assert.equal(count, 0);
+  assert.equal((await taskSearch(env, "Flutter", "ko")).failed, true);
+  await assert.rejects(taskSearch(env, "Flutter", "ko"), /Search unavailable/);
+  assert.equal(count, 2);
 });
