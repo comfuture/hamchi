@@ -54,3 +54,31 @@ test("API checks and MCP handshakes are explicit and scoped to the saved endpoin
   }
   assert.equal(JSON.parse(requests[1][1].body).method, "initialize");
 });
+test("presets pin credentials to provider origins and unauthenticated services never get a token", async (t) => {
+  const input = {
+    kind: "api",
+    endpoint: "https://openapi.naver.com/v1/nid/me",
+    label: "네이버",
+    provider: "naver",
+    secret: "fixture-token",
+  };
+  assert.throws(() =>
+    connection({ ...input, endpoint: "https://another.example/" }),
+  );
+  const [, origin, , value] = connection(input);
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    if (url === input.endpoint) return Response.json({ resultcode: "024" });
+    assert.equal(opts.headers.Authorization, undefined);
+    return Response.json({ status: "ok" });
+  });
+  assert.equal(await checkConnection({ origin, kind: "api", value }), false);
+  const [kind, host, , publicValue] = connection({
+    kind: "api",
+    anonymous: true,
+    label: "docs",
+    endpoint: "https://public.example/me",
+    secret: "ignored",
+  });
+  assert.equal(publicValue.secret, undefined);
+  assert.ok(await checkConnection({ kind, origin: host, value: publicValue }));
+});

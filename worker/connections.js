@@ -1,7 +1,18 @@
-// Only explicit credentials are connectors. A browsing session may be anonymous.
+import { providers } from "./providers.js";
+// An anonymous API or MCP must be added explicitly and pass verification.
+
 export const kinds = ["login", "api", "mcp"];
 export function connection(body) {
   const { kind, label, endpoint, username, secret } = body;
+  const provider =
+    body.provider && providers.find((p) => p.id === body.provider);
+  if (
+    body.provider &&
+    (!provider?.endpoint || endpoint !== provider.endpoint || kind !== "api")
+  )
+    throw Error("provider");
+  const anonymous =
+    body.anonymous === true && !body.provider && ["api", "mcp"].includes(kind);
   const u = new URL(endpoint);
   if (
     !kinds.includes(kind) ||
@@ -12,11 +23,11 @@ export function connection(body) {
     u.username ||
     u.password ||
     !u.hostname.includes(".") ||
+    /(^|\.)(localhost|local|internal)$|^\d+\.\d+\.\d+\.\d+$/.test(u.hostname) ||
     u.hash ||
     u.search ||
-    typeof secret !== "string" ||
-    !secret.trim() ||
-    secret.length > 8192
+    (!anonymous &&
+      (typeof secret !== "string" || !secret.trim() || secret.length > 8192))
   )
     throw Error("invalid connection");
   if (kind === "login" && (typeof username !== "string" || !username.trim()))
@@ -28,7 +39,8 @@ export function connection(body) {
     {
       endpoint: u.href,
       username: kind === "login" ? username.trim() : null,
-      secret,
+      ...(anonymous ? {} : { secret }),
+      ...(provider ? { provider: provider.id } : {}),
     },
   ];
 }
@@ -41,11 +53,14 @@ export async function checkConnection(item) {
     redirect: "error",
     signal: AbortSignal.timeout(10000),
     headers: {
-      Authorization: "Bearer " + secret,
+      ...(secret ? { Authorization: "Bearer " + secret } : {}),
       Accept: "application/json",
       "User-Agent": "Hamchi",
     },
   };
+  if (endpoint === "https://api.notion.com/v1/users/me")
+    opts.headers["Notion-Version"] = "2022-06-28";
+  if (endpoint === "https://slack.com/api/auth.test") opts.method = "POST";
   if (item.kind === "mcp") {
     opts.method = "POST";
     opts.headers.Accept = "application/json, text/event-stream";
@@ -62,6 +77,13 @@ export async function checkConnection(item) {
     });
   }
   const r = await fetch(endpoint, opts);
+  if (r.ok && item.kind === "api" && item.value.provider) {
+    const profile = await r.json();
+    if (item.value.provider === "slack") return profile.ok === true;
+    if (item.value.provider === "naver")
+      return profile.resultcode === "00" && !!profile.response?.id;
+    return !!profile.id;
+  }
   if (!r.ok || item.kind === "api") {
     await r.body?.cancel();
     return r.ok;

@@ -1,3 +1,4 @@
+import { providers } from "./providers.js";
 import { streamChat } from "./chat-stream.js";
 import { enroll } from "./integrity.js";
 import { registerDevice } from "./fcm.js";
@@ -100,8 +101,17 @@ export default {
           : reply(await run());
       }
       if (path === "/connections") {
-        if (body.op === "save") await vault.save(...connection(body));
-        else if (body.op === "check")
+        if (body.op === "save") {
+          const args = connection(body);
+          const [kind, origin, , value] = args;
+          if (
+            (body.provider || body.anonymous || body.verify) &&
+            kind !== "login" &&
+            !(await checkConnection({ kind, origin, value }))
+          )
+            return reply({ error: "인증 또는 연결 확인에 실패했어요." }, 422);
+          await vault.save(...args);
+        } else if (body.op === "check")
           return reply({
             ok: await checkConnection(await vault.read(body.id)),
           });
@@ -111,6 +121,7 @@ export default {
         } else if (body.op !== "list") return reply({}, 400);
         return reply({
           items: await vault.catalog(),
+          providers,
         });
       }
       if (path === "/vault") {
