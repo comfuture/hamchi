@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'api.dart';
+import 'connections.dart';
 import 'style.dart';
 
 class Remote extends ChangeNotifier {
@@ -18,7 +19,7 @@ class Remote extends ChangeNotifier {
   final result = Completer<String>();
   String get origin => url.startsWith('https://') ? Uri.parse(url).origin : '';
   String get host => origin.isEmpty ? '새 탭' : Uri.parse(origin).host;
-  Future<void> start([Json? task]) async {
+  Future<void> start([Json? task, String? initialUrl]) async {
     try {
       final socket = await api.browser();
       if (ended) {
@@ -54,7 +55,13 @@ class Remote extends ChangeNotifier {
         onDone: stop,
         onError: (_) => stop(),
       );
-      send(task == null ? {'op': 'start'} : {'op': 'search', ...task});
+      send(
+        initialUrl != null
+            ? {'op': 'go', 'url': initialUrl}
+            : task == null
+            ? {'op': 'start'}
+            : {'op': 'search', ...task},
+      );
     } catch (_) {
       stop();
     }
@@ -176,7 +183,8 @@ class Screen extends StatelessWidget {
 }
 
 class BrowserView extends StatefulWidget {
-  const BrowserView(this.api, {this.remote, super.key});
+  const BrowserView(this.api, {this.remote, this.initialUrl, super.key});
+  final String? initialUrl;
   final Api api;
   final Remote? remote;
   @override
@@ -191,7 +199,7 @@ class _BrowserViewState extends State<BrowserView> {
   void initState() {
     super.initState();
     if (widget.remote == null) {
-      r.start();
+      r.start(null, widget.initialUrl);
     }
   }
 
@@ -459,6 +467,40 @@ class _VaultViewState extends State<VaultView> {
     if (body != null) await load(body);
   }
 
+  Future<void> fill(Json item) async {
+    String? field;
+    if (item['kind'] == 'login') {
+      field = await showModalBottomSheet<String>(
+        context: context,
+        showDragHandle: true,
+        builder: (ctx) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                title: const Text('아이디 입력'),
+                onTap: () => Navigator.pop(ctx, 'username'),
+              ),
+              ListTile(
+                title: const Text('비밀번호 입력'),
+                subtitle: const Text('비밀번호 칸에서만 입력돼요.'),
+                onTap: () => Navigator.pop(ctx, 'password'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (!mounted || field == null) return;
+    }
+    widget.remote!.send({
+      'op': 'fill',
+      'origin': origin,
+      'id': item['id'],
+      'field': field,
+    });
+    Navigator.pop(context);
+  }
+
   Future<void> remove(Json item) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -528,32 +570,43 @@ class _VaultViewState extends State<VaultView> {
               color: surface,
               child: ListTile(
                 leading: Icon(
-                  i['kind'] == 'value' ? Icons.password : Icons.public,
+                  i['kind'] == 'login'
+                      ? Icons.key
+                      : i['kind'] == 'value'
+                      ? Icons.password
+                      : Icons.public,
                 ),
                 title: Text(i['label']),
                 subtitle: Text(
                   origin.isEmpty
                       ? i['origin']
+                      : i['kind'] == 'login'
+                      ? '아이디 또는 비밀번호 입력'
                       : i['kind'] == 'value'
                       ? '선택한 칸에 입력'
                       : '세션 복원',
                 ),
-                onTap: origin.isEmpty
-                    ? null
-                    : () {
-                        widget.remote!.send({
-                          'op': 'fill',
-                          'origin': origin,
-                          'id': i['id'],
-                        });
-                        Navigator.pop(context);
-                      },
+                onTap: origin.isEmpty ? null : () => fill(i),
                 trailing: IconButton(
                   onPressed: () => remove(i),
                   icon: const Icon(Icons.delete_outline),
                 ),
               ),
             ),
+        OutlinedButton.icon(
+          onPressed: () async {
+            if (await addConnection(
+                  context,
+                  widget.api,
+                  origin: origin.isEmpty ? null : origin,
+                ) &&
+                mounted) {
+              await load();
+            }
+          },
+          icon: const Icon(Icons.key),
+          label: const Text('로그인 정보 저장'),
+        ),
         OutlinedButton.icon(
           onPressed: add,
           icon: const Icon(Icons.add),

@@ -60,7 +60,7 @@ class Api {
           headers: {...headers, 'Content-Type': 'application/json'},
           body: data,
         )
-        .timeout(const Duration(seconds: 35));
+        .timeout(const Duration(seconds: 60));
     if (response.statusCode == 403) throw const DeviceDenied();
     final result = jsonDecode(utf8.decode(response.bodyBytes)) as Json;
     if (response.statusCode != 200) {
@@ -76,9 +76,6 @@ class Api {
       headers: await signer.headers('GET', uri, []),
     ).timeout(const Duration(seconds: 18));
   }
-
-  Set<String> get sites =>
-      (prefs.getStringList('sites') ?? ['wiki', 'github', 'npm']).toSet();
 }
 
 class DeviceDenied implements Exception {

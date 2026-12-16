@@ -8,6 +8,7 @@ import 'style.dart';
 import 'api.dart';
 import 'browser.dart';
 import 'discover.dart';
+import 'connections.dart';
 import 'call_screen.dart';
 
 Future<void> main() async {
@@ -88,12 +89,13 @@ class _ChatState extends State<Chat> {
     });
   }
 
-  void add(bool user, String text) {
+  void add(bool user, String text, {List? sources}) {
     if (!mounted || text.trim().isEmpty) return;
     setState(
       () => messages.add({
         'role': user ? 'user' : 'assistant',
         'content': text,
+        'sources': ?sources,
         'time': DateTime.now().millisecondsSinceEpoch,
       }),
     );
@@ -115,8 +117,12 @@ class _ChatState extends State<Chat> {
     add(true, text.trim());
     try {
       final body = {
-        'messages': messages.reversed.take(10).toList().reversed.toList(),
-        'sites': api.sites.toList(),
+        'messages': messages.reversed
+            .take(10)
+            .toList()
+            .reversed
+            .map((m) => {'role': m['role'], 'content': m['content']})
+            .toList(),
       };
       var res = await api.post('/chat', body);
       if (!mounted) return;
@@ -141,7 +147,7 @@ class _ChatState extends State<Chat> {
         }
         res = await api.post('/chat', {...body, 'observation': obs});
       }
-      add(false, res['text']);
+      add(false, res['text'], sources: res['sources']);
     } on DeviceDenied {
       add(false, '등록된 기기만 사용할 수 있어요. 햄치 프로필에서 기기 공개키를 복사해 등록해 주세요.');
     } catch (_) {
@@ -161,6 +167,11 @@ class _ChatState extends State<Chat> {
     }
   }
 
+  void openConnections() => push(
+    Connectors(api, (url) async {
+      await push(BrowserView(api, initialUrl: url));
+    }),
+  );
   void profile() => showModalBottomSheet(
     context: context,
     showDragHandle: true,
@@ -178,10 +189,10 @@ class _ChatState extends State<Chat> {
           ListTile(
             leading: const Icon(Icons.extension_outlined),
             title: const Text('커넥터'),
-            trailing: Text('${api.sites.length}개 연결됨'),
+            trailing: const Icon(Icons.chevron_right),
             onTap: () {
               Navigator.pop(context);
-              push(Connectors(api));
+              openConnections();
             },
           ),
           ListTile(
@@ -222,7 +233,7 @@ class _ChatState extends State<Chat> {
     for (final row in <(IconData, String, VoidCallback)>[
       (CupertinoIcons.compass, '둘러보기', explore),
       (CupertinoIcons.globe, '클라우드 브라우저', () => push(BrowserView(api))),
-      (CupertinoIcons.link, '커넥터', () => push(Connectors(api))),
+      (CupertinoIcons.link, '커넥터', () => openConnections()),
       (CupertinoIcons.lock, 'Cloud Vault', () => push(VaultView(api))),
     ])
       ListTile(
@@ -539,6 +550,36 @@ class _ChatState extends State<Chat> {
                             message(m['content'], m['role'] == 'user'),
                             key: ValueKey(i),
                           ),
+                          if (m['sources'] != null)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 9),
+                              child: Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: [
+                                  for (final cite in m['sources'])
+                                    ActionChip(
+                                      avatar: const Icon(
+                                        Icons.link,
+                                        size: 16,
+                                        color: lilac,
+                                      ),
+                                      tooltip: cite['title'],
+                                      label: Text(
+                                        Uri.parse(cite['url']).host,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      onPressed: () => push(
+                                        BrowserView(
+                                          api,
+                                          initialUrl: cite['url'],
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
                           if (i == preview && remote != null)
                             browserCard(remote!),
                         ],

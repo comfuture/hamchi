@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'api.dart';
+
 import 'style.dart';
 
 const ideas = [
@@ -7,8 +7,8 @@ const ideas = [
     '🔭',
     '지식',
     '달은 왜 한쪽 면만 보일까요?',
-    '위키백과에서 달의 동주기 자전을 찾아 쉽게 설명해 줘.',
-    '달의 자전을 위키백과에서 찾아 세 문장으로 설명해 줘.',
+    '여러 출처를 찾아 달의 자전을 쉽게 설명해요.',
+    '달의 자전을 웹에서 검색하고 출처와 함께 세 문장으로 설명해 줘.',
   ),
   (
     '🗼',
@@ -170,84 +170,6 @@ class _ExploreState extends State<Explore> {
           ),
           const Divider(height: 1, color: Colors.white12),
         ],
-      ],
-    ),
-  );
-}
-
-const services = {
-  'wiki': ('W', '위키백과', '한국어 백과사전 검색', Color(0xffeeeef2)),
-  'github': ('⌘', 'GitHub', '공개 저장소 검색', Color(0xffc7bdff)),
-  'npm': ('n', 'npm', '자바스크립트 패키지 검색', Color(0xffff8f83)),
-};
-
-class Connectors extends StatefulWidget {
-  const Connectors(this.api, {super.key});
-  final Api api;
-  @override
-  State<Connectors> createState() => _ConnectorsState();
-}
-
-class _ConnectorsState extends State<Connectors> {
-  late final sites = widget.api.sites;
-  String search = '';
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('커넥터')),
-    body: ListView(
-      padding: const EdgeInsets.all(20),
-      children: [
-        TextField(
-          onChanged: (s) => setState(() => search = s.toLowerCase()),
-          decoration: InputDecoration(
-            prefixIcon: const Icon(Icons.search),
-            hintText: '서비스 검색',
-            filled: true,
-            fillColor: surface,
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(25),
-              borderSide: BorderSide.none,
-            ),
-          ),
-        ),
-        const SizedBox(height: 24),
-        Text('연결됨  ${sites.length}', style: bold),
-        const SizedBox(height: 10),
-        const Text(
-          '채팅에서 사용할 공개 검색 서비스를 선택하세요.',
-          style: TextStyle(color: muted),
-        ),
-        const SizedBox(height: 20),
-        for (final e in services.entries.where(
-          (e) => ('${e.value.$2} ${e.value.$3}').toLowerCase().contains(search),
-        ))
-          SwitchListTile.adaptive(
-            contentPadding: EdgeInsets.zero,
-            secondary: Container(
-              width: 43,
-              height: 43,
-              alignment: Alignment.center,
-              decoration: pill(e.value.$4, 13),
-              child: Text(
-                e.value.$1,
-                style: const TextStyle(
-                  color: bg,
-                  fontSize: 23,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ),
-            title: Text(e.value.$2, style: bold),
-            subtitle: Text(e.value.$3, style: const TextStyle(color: muted)),
-            activeTrackColor: purple,
-            value: sites.contains(e.key),
-            onChanged: (v) {
-              setState(() {
-                v ? sites.add(e.key) : sites.remove(e.key);
-              });
-              widget.api.prefs.setStringList('sites', sites.toList());
-            },
-          ),
       ],
     ),
   );
