@@ -1,5 +1,3 @@
-// Web entries open an interactive session. They only become connections once
-// the owner explicitly saves credentials in a matching origin's secure form.
 const web = [
   [
     "naver",
@@ -81,8 +79,20 @@ const web = [
   ["canva", "Canva", "업무", "www.canva.com/", "디자인과 프레젠테이션"],
   ["linear", "Linear", "개발", "linear.app/login", "이슈와 프로젝트"],
   ["jira", "Jira", "개발", "id.atlassian.com/login", "스프린트와 이슈"],
-  ["korail", "코레일", "여행", "www.korail.com/", "KTX 시간표와 승차권"],
-  ["srt", "SRT", "여행", "etk.srail.kr/", "수서발 열차와 승차권"],
+  [
+    "korail",
+    "코레일",
+    "여행",
+    "www.korail.com/intro/login",
+    "KTX 시간표와 승차권",
+  ],
+  [
+    "srt",
+    "SRT",
+    "여행",
+    "etk.srail.kr/cmc/01/selectLoginForm.do",
+    "수서발 열차와 승차권",
+  ],
   ["nol", "NOL · 야놀자", "여행", "nol.yanolja.com/", "숙소와 여행 상품"],
   ["koreanair", "대한항공", "여행", "www.koreanair.com/", "항공편과 마일리지"],
   ["asiana", "아시아나항공", "여행", "flyasiana.com/", "항공편과 예약 조회"],
@@ -93,9 +103,15 @@ const web = [
     "app.catchtable.co.kr/",
     "식당 예약과 웨이팅",
   ],
-  ["kurly", "컬리", "음식", "www.kurly.com/", "식료품과 배송"],
+  ["kurly", "컬리", "음식", "www.kurly.com/member/login", "식료품과 배송"],
   ["ssg", "SSG닷컴", "쇼핑", "www.ssg.com/", "주문과 배송"],
-  ["coupang", "쿠팡", "쇼핑", "www.coupang.com/", "주문과 배송"],
+  [
+    "coupang",
+    "쿠팡",
+    "쇼핑",
+    "login.coupang.com/login/login.pang",
+    "주문과 배송",
+  ],
   [
     "oliveyoung",
     "올리브영",
@@ -104,10 +120,16 @@ const web = [
     "상품과 매장 재고",
   ],
   ["musinsa", "무신사", "쇼핑", "www.musinsa.com/", "패션과 주문"],
-  ["house", "오늘의집", "쇼핑", "ohou.se/", "가구와 인테리어"],
+  ["house", "오늘의집", "쇼핑", "ohou.se/users/sign_in", "가구와 인테리어"],
   ["cgv", "CGV", "문화", "www.cgv.co.kr/", "상영 시간과 예매"],
   ["lotte", "롯데시네마", "문화", "www.lottecinema.co.kr/", "영화와 상영관"],
-  ["yes24", "예스24", "문화", "www.yes24.com/", "도서와 공연"],
+  [
+    "yes24",
+    "예스24",
+    "문화",
+    "www.yes24.com/Templates/FTLogin.aspx",
+    "도서와 공연",
+  ],
   ["melon", "멜론", "문화", "www.melon.com/", "음악과 플레이리스트"],
   ["tworld", "T월드", "생활", "www.tworld.co.kr/", "통신 요금제와 이용 내역"],
   ["gov", "정부24", "생활", "www.gov.kr/", "민원 신청과 발급 안내"],
@@ -129,6 +151,79 @@ const web = [
     "카드 혜택과 이용 내역",
   ],
 ];
+// The service destination and the credential origin may differ. Only
+// server-defined methods and exact HTTPS destinations can be saved.
+const field = (id, label, format = "text", password = true) => ({
+  id,
+  label,
+  format,
+  password,
+});
+const account = field("id", "아이디"),
+  email = field("email", "이메일", "email"),
+  phone = field("phone", "휴대폰 번호", "tel"),
+  mailCode = field("email-code", "이메일", "email", false),
+  phoneCode = field("phone-code", "휴대폰 번호", "tel", false),
+  rail = [field("member", "회원번호", "number"), email, phone],
+  google = [email, phone],
+  cj = [field("id", "CJ ONE 아이디")],
+  siteId = [field("id", "홈페이지 아이디")];
+const signIn = {
+  naver: [field("id", "네이버 아이디"), phone],
+  kakao: [email, phone],
+  github: [field("id", "사용자 이름"), email],
+  notion: [email, mailCode],
+  slack: [mailCode],
+  gitlab: [field("id", "사용자 이름"), email],
+  gmail: google,
+  drive: google,
+  calendar: google,
+  outlook: [email, phone],
+  figma: [email],
+  canva: [mailCode, email],
+  linear: [mailCode],
+  jira: [field("email", "Atlassian 이메일", "email")],
+  korail: rail,
+  srt: rail,
+  nol: [email],
+  koreanair: [account, field("member", "스카이패스 번호", "number")],
+  asiana: [account],
+  catchtable: [phoneCode],
+  kurly: [account],
+  ssg: [field("id", "신세계포인트 아이디")],
+  coupang: [email],
+  oliveyoung: cj,
+  musinsa: [account, email],
+  house: [email],
+  cgv: cj,
+  lotte: [field("id", "L.POINT 아이디")],
+  yes24: [account],
+  melon: [field("id", "멜론 아이디")],
+  tworld: [field("id", "T아이디")],
+  gov: [account],
+  hometax: [account],
+  nhis: [],
+  hyundai: siteId,
+  samsung: siteId,
+  shinhan: siteId,
+};
+const loginPage = {
+  gmail: "accounts.google.com/ServiceLogin?service=mail",
+  drive: "accounts.google.com/ServiceLogin?service=wise",
+  calendar: "accounts.google.com/ServiceLogin?service=cl",
+  outlook: "login.live.com/",
+  tworld: "auth.skt-id.co.kr/",
+  gov: "www.gov.kr/nlogin/",
+  hometax: "hometax.go.kr/",
+  musinsa: "www.musinsa.com/auth/login",
+};
+const notes = {
+  naver: "전화번호 로그인은 네이버에서 설정한 경우에만 사용할 수 있어요.",
+  korail:
+    "코레일 홈페이지 비밀번호를 입력하세요. 승차권 발권용 비밀번호는 필요 없어요.",
+  srt: "이메일과 휴대폰 번호는 SR에서 미리 인증한 경우에만 사용할 수 있어요.",
+  nhis: "개인 로그인은 매번 간편인증이나 인증서로 직접 확인해 주세요. 인증서와 인증번호는 저장하지 않아요.",
+};
 export const providers = web.map(
   ([id, label, category, path, detail, token, endpoint, help]) => ({
     id,
@@ -136,6 +231,9 @@ export const providers = web.map(
     category,
     web: "https://" + path,
     detail,
+    login: "https://" + (loginPage[id] ?? path),
+    methods: signIn[id],
+    ...(notes[id] ? { note: notes[id] } : {}),
     ...(endpoint ? { token, endpoint, help } : {}),
   }),
 );

@@ -73,11 +73,11 @@ export class Registry {
     await this.storage.put("registry:v1", true);
   }
   async upsert(id, { kind, origin, label, value }) {
-    const { endpoint, username, secret, provider } = value;
+    const { endpoint, username, secret, provider, method } = value;
     if (!kinds.includes(kind) || new URL(endpoint).origin !== origin)
       throw Error("origin");
     const previous = await this.row(id);
-    const ref = secret ? "credential:" + crypto.randomUUID() : null;
+    const ref = secret || username ? "credential:" + crypto.randomUUID() : null;
     await this.storage.put("registry:pending", {
       id,
       refs: [ref, previous?.credential_ref].filter(Boolean),
@@ -98,12 +98,13 @@ export class Registry {
     // Retain ciphertext until D1 acknowledges its replacement, including on
     // ambiguous network errors. Reconcile unused references on the next write.
     await this.sql(
-      "INSERT OR REPLACE INTO connectors(owner,id,kind,label,endpoint,provider,credential_ref,updated) VALUES (?,?,?,?,?,?,?,?)",
+      "INSERT OR REPLACE INTO connectors(owner,id,kind,label,endpoint,provider,auth_method,credential_ref,updated) VALUES (?,?,?,?,?,?,?,?,?)",
       id,
       kind,
       label,
       endpoint,
       provider ?? null,
+      method ?? null,
       ref,
       Date.now(),
     ).run();
@@ -114,12 +115,13 @@ export class Registry {
   }
   async list() {
     const { results } = await this.sql(
-      "SELECT id,kind,label,provider,endpoint,credential_ref IS NOT NULL AS protected FROM connectors WHERE owner=? ORDER BY updated DESC",
+      "SELECT id,kind,label,provider,auth_method AS method,endpoint,credential_ref IS NOT NULL AS protected FROM connectors WHERE owner=? ORDER BY updated DESC",
     ).all();
     return results.map((row) => ({
       ...row,
       origin: new URL(row.endpoint).origin,
       protected: !!row.protected,
+      identifierOnly: row.method?.endsWith("-code") ?? false,
     }));
   }
   async read(id) {
@@ -137,7 +139,7 @@ export class Registry {
       origin: new URL(endpoint).origin,
       kind,
       label,
-      value: { endpoint, provider, ...credentials },
+      value: { endpoint, provider, method: row.auth_method, ...credentials },
     };
   }
   async remove(id) {

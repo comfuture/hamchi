@@ -227,7 +227,7 @@ export class CredentialGate {
         (item) =>
           item.origin === info.origin &&
           (info.kind === "login"
-            ? item.kind === "login"
+            ? item.kind === "login" && !item.identifierOnly
             : item.kind === "value" && item.purpose === info.kind),
       )
       .map(({ id, label }) => ({ id, label }));
@@ -285,7 +285,7 @@ export class CredentialGate {
     if (
       item?.origin !== p.origin ||
       (login
-        ? item.kind !== "login"
+        ? item.kind !== "login" || !item.value.secret
         : item.kind !== "value" || item.value?.purpose !== p.kind)
     )
       throw Error("selection");

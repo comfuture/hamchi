@@ -41,6 +41,8 @@ async function session(page, vault, m) {
         ? item.value.secret
         : item.value.username
       : item.value;
+    if (typeof fieldValue !== "string" || !fieldValue)
+      throw Error("missing credential");
     const ok = await page.evaluate(
       (o, value, password) => {
         const el = document.activeElement;

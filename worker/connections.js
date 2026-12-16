@@ -6,6 +6,48 @@ export function connection(body) {
   const { kind, label, endpoint, username, secret } = body;
   const provider =
     body.provider && providers.find((p) => p.id === body.provider);
+  if (body.provider && kind === "login") {
+    const method = provider?.methods.find((m) => m.id === body.method);
+    if (
+      !method ||
+      (endpoint !== undefined && endpoint !== provider.login) ||
+      body.anonymous ||
+      typeof username !== "string" ||
+      !username.trim() ||
+      username.length > 320 ||
+      (method.password
+        ? typeof secret !== "string" || !secret.trim() || secret.length > 8192
+        : secret !== undefined)
+    )
+      throw Error("login method");
+    let account = username.trim();
+    if (
+      method.format === "email" &&
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(account)
+    )
+      throw Error("email");
+    if (method.format === "tel" || method.format === "number") {
+      account = account.replace(/[ -]/g, "");
+      if (
+        !(method.format === "tel" ? /^\+?\d{7,15}$/ : /^\d{4,24}$/).test(
+          account,
+        )
+      )
+        throw Error("number");
+    }
+    return [
+      kind,
+      new URL(provider.login).origin,
+      provider.label + " · " + method.label,
+      {
+        endpoint: provider.login,
+        provider: provider.id,
+        method: method.id,
+        username: account,
+        ...(method.password ? { secret } : {}),
+      },
+    ];
+  }
   if (
     body.provider &&
     (!provider?.endpoint || endpoint !== provider.endpoint || kind !== "api")

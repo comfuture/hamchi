@@ -69,3 +69,34 @@ test("legacy IDs survive migration and only credential ciphertext stays in each 
   assert.equal((await r.row(id)).credential_ref, null);
   assert.equal(store.size, 1);
 });
+
+test("passwordless identifiers are sealed and not offered for password submission", async () => {
+  const store = new Map();
+  store.put = store.set.bind(store);
+  const key = await crypto.subtle.generateKey(
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"],
+  );
+  const registry = new Registry(database(), "first", store, () => key);
+  const id = await itemId("login", "https://linear.app", "Linear");
+  await registry.upsert(id, {
+    kind: "login",
+    origin: "https://linear.app",
+    label: "Linear",
+    value: {
+      method: "email-code",
+      username: "fixture@example.org",
+      endpoint: "https://linear.app/login",
+      provider: "linear",
+    },
+  });
+  const listed = await registry.list();
+  assert.equal(listed[0].identifierOnly, true);
+  assert(!JSON.stringify(await registry.row(id)).includes("fixture"));
+  assert.deepEqual(
+    (await registry.read(id)).value.username,
+    "fixture@example.org",
+  );
+  assert.equal((await registry.read(id)).value.secret, undefined);
+});

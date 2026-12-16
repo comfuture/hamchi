@@ -82,3 +82,40 @@ test("presets pin credentials to provider origins and unauthenticated services n
   assert.equal(publicValue.secret, undefined);
   assert.ok(await checkConnection({ kind, origin: host, value: publicValue }));
 });
+
+test("catalog login methods bind exactly to their origin and never store one-time codes", async () => {
+  const { providers } = await import("./providers.js");
+  for (const p of providers) {
+    assert.ok(p.methods.length || p.note, p.id);
+    for (const method of p.methods) {
+      const username = {
+        number: "12345678",
+        tel: "010-1234-5678",
+        email: "test@example.net",
+        text: "test-user",
+      }[method.format];
+      const data = {
+        provider: p.id,
+        method: method.id,
+        kind: "login",
+        username,
+        ...(method.password ? { secret: "fixture" } : {}),
+      };
+      const [, origin, label, value] = connection(data);
+      assert.equal(origin, new URL(p.login).origin);
+      assert.equal(value.endpoint, p.login);
+      assert.equal(
+        value.username,
+        username.replace(method.format === "tel" ? /-/g : /^$/, ""),
+      );
+      assert(!label.includes(username));
+      assert.throws(() => connection({ ...data, method: "unknown" }));
+      assert.throws(() =>
+        connection({ ...data, endpoint: "https://other.example/" }),
+      );
+      if (method.password)
+        assert.throws(() => connection({ ...data, secret: "" }));
+      else assert.throws(() => connection({ ...data, secret: "123456" }));
+    }
+  }
+});
