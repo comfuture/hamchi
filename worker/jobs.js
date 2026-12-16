@@ -1,4 +1,4 @@
-import { sendCompletion } from "./fcm.js";
+import { sendCompletion, waitForRegistration } from "./fcm.js";
 import { WorkflowEntrypoint } from "cloudflare:workers";
 import { decide, maxSteps } from "./planner.js";
 import { readPublicPage } from "./browser.js";
@@ -82,6 +82,7 @@ export class AgentJob extends WorkflowEntrypoint {
     const notify = async (status) => {
       if (!this.env.FCM_SERVICE_ACCOUNT) return;
       try {
+        await waitForRegistration(step, vault());
         await step.do(
           "notify-" + status,
           {

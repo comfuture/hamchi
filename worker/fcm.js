@@ -12,6 +12,15 @@ export async function registerDevice(env, vault, body) {
   return { enabled: true };
 }
 
+export async function waitForRegistration(step, vault) {
+  // The first task may finish while the app is asking for permission.
+  // Only checkpoint a Boolean. Re-read the current recipient when sending.
+  const ready = await step.do("push-ready", async () =>
+    Boolean(await vault.messagingId()),
+  );
+  if (!ready) await step.sleep("wait-for-push-registration", "12 seconds");
+}
+
 export async function sendCompletion(env, vault, id, status, request = fetch) {
   if (!env.FCM_SERVICE_ACCOUNT || !["complete", "failed"].includes(status))
     return false;
@@ -30,7 +39,7 @@ export async function sendCompletion(env, vault, id, status, request = fetch) {
     "/messages:send";
   const res = await request(url, {
     method: "POST",
-    redirect: "error",
+    redirect: "manual",
     signal: AbortSignal.timeout(10000),
     headers: {
       Authorization: "Bearer " + token,
@@ -52,6 +61,8 @@ export async function sendCompletion(env, vault, id, status, request = fetch) {
     }),
   });
   if (res.ok) return true;
+  // Never log response bodies, installation identifiers, or task contents.
+  console.warn("FCM send failed", res.status);
   if (res.status === 404) {
     const detail = await res.json().catch(() => null);
     if (detail?.error?.details?.some((d) => d.errorCode === "UNREGISTERED"))

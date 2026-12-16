@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync, verify } from "node:crypto";
-import { registerDevice, sendCompletion } from "./fcm.js";
+import { registerDevice, sendCompletion, waitForRegistration } from "./fcm.js";
 
 const { privateKey, publicKey } = generateKeyPairSync("rsa", {
   modulusLength: 2048,
@@ -64,6 +64,7 @@ test("FCM signs scoped OAuth, isolates recipients, and does not send task conten
       "https://fcm.googleapis.com/v1/projects/test-project/messages:send",
     );
     assert.equal(init.headers.Authorization, "Bearer mock");
+    assert.equal(init.redirect, "manual");
     const { message } = JSON.parse(init.body);
     assert.equal(message.fid, fid);
     assert.deepEqual(message.data, { hamchi_task: "id" });
@@ -103,4 +104,26 @@ test("expired fid removal respects fid rotation, transient errors retry", async 
   rotate = false;
   await sendCompletion(env, v, "id", "complete", req);
   assert.equal(await v.messagingId(), null);
+});
+
+test("wait for a first registration without checkpointing the installation ID", async () => {
+  const v = mockVault();
+  const checks = [];
+  let sleeps = 0;
+  const step = {
+    async do(name, callback) {
+      const value = await callback();
+      checks.push(value);
+      return value;
+    },
+    async sleep() {
+      sleeps++;
+      await registerDevice(env, v, { fid });
+    },
+  };
+  await waitForRegistration(step, v);
+  await waitForRegistration(step, v);
+  assert.deepEqual(checks, [false, true]);
+  assert.equal(sleeps, 1);
+  assert.equal((await v.messagingId()).fid, fid);
 });
