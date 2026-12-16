@@ -148,6 +148,16 @@ class CallArchive {
   List<Json> get entries =>
       (jsonDecode(prefs.getString(key) ?? '[]') as List).cast<Json>();
 
+  // Only resolve keys referenced by this installation's own archive.
+  Future<List<Json>> readTurns(String key) async {
+    if (!key.startsWith('call.') || !entries.any((row) => row['call'] == key)) {
+      throw StateError('Unknown call');
+    }
+    final raw = await Api.storage.read(key: key);
+    if (raw == null) return const [];
+    return (jsonDecode(raw) as List).cast<Json>();
+  }
+
   Future<void> save(CallSession session) async {
     await Api.storage.write(key: session.key, value: jsonEncode(session.turns));
     final rows = [session.summary, ...entries];

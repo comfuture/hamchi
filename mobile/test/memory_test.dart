@@ -81,6 +81,59 @@ void main() {
       expect(requests, hasLength(1));
     },
   );
+  test(
+    'summarize archived speech once per owner, including secure-storage retries',
+    () async {
+      const key = 'call.memory-demo';
+      final stamp = now - 600000;
+      final archive = CallArchive(prefs, 'first');
+      await prefs.setString(
+        archive.key,
+        jsonEncode([
+          {'call': key, 'time': stamp, 'seconds': 30, 'count': 6},
+        ]),
+      );
+      FlutterSecureStorage.setMockInitialValues({
+        key: jsonEncode([
+          {'role': 'assistant', 'content': '안녕하세요!'},
+          {'role': 'user', 'content': '다음 여행은 부산으로 정했어요.'},
+          {'role': 'assistant', 'content': '기차를 알아볼까요?'},
+          {'role': 'user', 'content': '인증번호 123456'},
+          {'role': 'assistant', 'content': '민감한 내용'},
+          {'role': 'user', 'content': '바닷가에 묵고 싶어요.'},
+        ]),
+      });
+      final other = AgentMemory(prefs, 'other', extract);
+      other.schedule([]);
+      await Future<void>.delayed(Duration.zero);
+      expect(requests, isEmpty);
+      other.dispose();
+      memory.dispose();
+      memory = AgentMemory(
+        prefs,
+        'first',
+        (_) async => throw Exception('offline'),
+      );
+      await memory.beforeTurn();
+      expect(memory.retryPending, isTrue);
+      memory.dispose();
+      memory = AgentMemory(prefs, 'first', extract);
+      await memory.beforeTurn();
+      final data = requests.single['exchanges'] as List;
+      expect(data, [
+        {'user': '다음 여행은 부산으로 정했어요.', 'answer': '기차를 알아볼까요?', 'voice': true},
+        {'user': '바닷가에 묵고 싶어요.', 'answer': '', 'voice': true},
+      ]);
+      expect(memory.request([])['messages'], isEmpty);
+      expect(prefs.getString(memory.key), isNot(contains('다음 여행은')));
+      expect(prefs.getString('${memory.key}.window'), isNot(contains('바닷가')));
+      memory.dispose();
+      memory = AgentMemory(prefs, 'first', extract);
+      await memory.beforeTurn();
+      expect(requests, hasLength(1));
+      expect(memory.recall('여행'), contains('짧은 답'));
+    },
+  );
   test('compact, recall and isolate preferences per app', () async {
     final messages = <Json>[
       {'call': 'private'},

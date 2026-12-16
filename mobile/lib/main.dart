@@ -275,7 +275,10 @@ class ChatState extends State<Chat> {
     if (!session.connected || !mounted) return;
     try {
       await CallArchive(api.prefs, api.owner).save(session);
-      if (mounted) append(session.summary);
+      if (mounted) {
+        append(session.summary);
+        if (!busy) api.memory.schedule(messages);
+      }
     } catch (_) {
       if (mounted) toast(context, '통화 기록을 저장하지 못했어요.');
     }

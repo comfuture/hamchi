@@ -168,7 +168,12 @@ test("voice preset and instructions are scoped to each new session", async () =>
   const sessions = [];
   const env = liveEnv(sessions);
   await voice(env, offer);
-  await voice(env, { ...offer, voice: "gleam", instructions: "존댓말로" });
+  await voice(env, {
+    ...offer,
+    voice: "gleam",
+    instructions: "존댓말로",
+    memory: "이번 여행은 부산",
+  });
   await voice(env, { ...offer, voice: "unknown" });
   assert.deepEqual(
     sessions.map((s) => s.audio.output.voice),
@@ -176,6 +181,8 @@ test("voice preset and instructions are scoped to each new session", async () =>
   );
   for (const s of sessions) assert.match(s.instructions, /맞장구.*반존대/);
   assert.match(sessions[1].instructions, /우선해.\n존댓말로/);
+  assert.match(sessions[1].instructions, /past_context.*이번 여행은 부산/);
+  assert.doesNotMatch(sessions[2].instructions, /이번 여행은 부산/);
   assert.doesNotMatch(sessions[2].instructions, /우선해.\n존댓말로/);
 });
 test("memory is data, extraction is bounded and tools are absent", async () => {
@@ -190,8 +197,12 @@ test("memory is data, extraction is bounded and tools are absent", async () => {
     );
   });
   const extracted = await extractMemory(env, {
-    exchanges: [{ user: "봄에는 서울숲에 가자" }],
+    exchanges: [{ user: "봄에는 서울숲에 가자", voice: true }],
   });
+  assert.equal(
+    JSON.parse(calls[0].input.input[1].content).exchanges[0].voice,
+    true,
+  );
   assert.deepEqual(extracted.threads, [
     { topic: "봄", decision: "서울숲", open: "" },
   ]);

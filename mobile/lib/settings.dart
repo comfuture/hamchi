@@ -302,7 +302,7 @@ class _EditPreferenceState extends State<EditPreference> {
         children: [
           Text(
             widget.summary
-                ? '햄치가 대화에서 기억한 내용이에요. 직접 수정한 요약은 다음 대화부터 우선해요.'
+                ? '햄치가 채팅과 완료된 작업, 통화 전사에서 중요한 내용을 요약해요. 직접 수정한 요약은 다음 대화와 통화부터 우선해요.'
                 : '원하는 말투와 답변 방식을 적어 주세요. 다음 메시지와 새 통화부터 적용돼요.',
             style: const TextStyle(color: muted, height: 1.55),
           ),

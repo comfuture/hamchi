@@ -146,6 +146,7 @@ class Call {
       if (functions != null) 'tools': 'agent-v1',
       'voice': api.memory.voice,
       'instructions': api.memory.instructions,
+      'memory': api.memory.recall(''),
     });
     if (closed) return;
     await peer.setRemoteDescription(

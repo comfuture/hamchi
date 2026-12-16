@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'api.dart' show Json;
+import 'call_history.dart' show CallArchive;
 
 const voiceNames = {
   'noeul': '햇살 스타일 · Noeul',
@@ -26,10 +27,12 @@ final _secret = RegExp(
 
 class AgentMemory extends ChangeNotifier {
   AgentMemory(this.prefs, String owner, this.extract)
-    : key = 'agent_memory.v1.$owner' {
+    : _archive = CallArchive(prefs, owner),
+      key = 'agent_memory.v1.$owner' {
     _state = jsonDecode(prefs.getString(key) ?? '{}') as Json;
   }
   final SharedPreferences prefs;
+  final CallArchive _archive;
   final String key;
   final Future<Json> Function(Json) extract;
   late final Json _state;
@@ -169,12 +172,50 @@ class AgentMemory extends ChangeNotifier {
     ).add(idle).difference(DateTime.now());
   }
 
+  List<Json> get _pendingCalls {
+    final after = _state['callsThrough'] ?? _state['edited'] ?? 0;
+    return _archive.entries.reversed
+        .where(
+          (row) => row['time'] > after && row['time'] > (_state['edited'] ?? 0),
+        )
+        .take(8)
+        .toList();
+  }
+
+  Future<void> _includeCall(Json entry, List<Json> exchanges) async {
+    Json? current;
+    for (final turn in await _archive.readTurns(entry['call'])) {
+      final content = (turn['content'] as String?)?.trim() ?? '';
+      if (content.isEmpty) continue;
+      if (_secret.hasMatch(content) ||
+          RegExp(r'(?<![0-9])[0-9]{6,8}(?![0-9])').hasMatch(content)) {
+        current = null;
+        continue;
+      }
+      if (turn['role'] == 'user') {
+        current = {'user': content, 'answer': '', 'voice': true};
+        exchanges.add(current);
+      } else if (turn['role'] == 'assistant' && current != null) {
+        current['answer'] = '${current['answer']}\n$content'.trim();
+      }
+    }
+  }
+
   Duration? _wait() {
-    if (_goals.isEmpty && _window.isEmpty) return null;
-    if (_window.isNotEmpty && (_window.last['tokens'] ?? 0) >= tokenLimit)
+    final calls = _pendingCalls;
+    if (_goals.isEmpty && _window.isEmpty && calls.isEmpty) return null;
+    if (_window.isNotEmpty && (_window.last['tokens'] ?? 0) >= tokenLimit) {
       return Duration.zero;
-    final latest = [if (_window.isNotEmpty) _window.last, ..._goals.values]
-        .reduce(
+    }
+    final latest =
+        [
+          if (_window.isNotEmpty) _window.last,
+          ..._goals.values,
+          if (calls.isNotEmpty)
+            <String, dynamic>{
+              'time': calls.last['time'] + (calls.last['seconds'] ?? 0) * 1000,
+            },
+        ].reduce(
           (a, b) => (a['time'] ?? a['turn']) > (b['time'] ?? b['turn']) ? a : b,
         );
     return _due(latest);
@@ -193,8 +234,9 @@ class AgentMemory extends ChangeNotifier {
           done.contains(id) ||
           user['role'] != 'user' ||
           user['turn'] != null ||
-          (card['time'] ?? 0) <= (_state['edited'] ?? 0))
+          (card['time'] ?? 0) <= (_state['edited'] ?? 0)) {
         continue;
+      }
       final goal = user['content'] as String?;
       if (goal == null || _secret.hasMatch(goal)) continue;
       _goals[id] = {
@@ -243,7 +285,8 @@ class AgentMemory extends ChangeNotifier {
       _running ??= _flush().whenComplete(() => _running = null);
 
   Future<void> _flush() async {
-    if (_closed || (_window.isEmpty && _goals.isEmpty)) return;
+    final calls = _pendingCalls;
+    if (_closed || (_window.isEmpty && _goals.isEmpty && calls.isEmpty)) return;
     final revision = _revision;
     final goals = Map.of(_goals);
     final int last = _window.isEmpty ? _cut : _window.last['turn'];
@@ -265,6 +308,10 @@ class AgentMemory extends ChangeNotifier {
       for (final goal in goals.values.map((m) => m['user']).toSet()) {
         exchanges.add({'user': goal, 'answer': '', 'task': true});
       }
+      for (final call in calls) {
+        await _includeCall(call, exchanges);
+      }
+      if (_closed || revision != _revision) return;
       final result = exchanges.isEmpty
           ? {'summary': summary, 'threads': []}
           : await extract({
@@ -290,11 +337,17 @@ class AgentMemory extends ChangeNotifier {
         'threads': merged.take(48).toList(),
         if (goals.isNotEmpty)
           'summarizedJobs': [...goals.keys, ..._summarized].take(80).toList(),
+        if (calls.isNotEmpty) 'callsThrough': calls.last['time'],
         'through': last,
         'cut': last,
       });
       _goals.removeWhere((id, _) => goals.containsKey(id));
       await _prune();
+      if (!_closed && _pendingCalls.isNotEmpty) {
+        _timer?.cancel();
+        final wait = _wait()!;
+        _timer = Timer(wait.isNegative ? Duration.zero : wait, _compact);
+      }
     } catch (_) {
       retryPending = true;
       if (!_closed) notifyListeners();
