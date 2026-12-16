@@ -4,7 +4,7 @@ Flutter로 만든 개인 에이전트입니다. 한 대화창에서 질문에 �
 
 | 채팅 | 클라우드 브라우저 | 음성 통화 미리보기 |
 | :---: | :---: | :---: |
-| <img src="docs/screenshots/chat.png" alt="iOS 햄치 채팅" width="260"> | <img src="docs/screenshots/browser.png" alt="브라우저 화면과 햄치의 요약 답변" width="260"> | <img src="docs/screenshots/call.png" alt="예시 통화 시간과 스피커 선택 상태" width="260"> |
+| <img src="docs/screenshots/chat.png" alt="iOS 햄치 채팅" width="260"> | <img src="docs/screenshots/browser.png" alt="사이트 썸네일과 작업 상태가 있는 한 줄짜리 브라우저 표시" width="260"> | <img src="docs/screenshots/call.png" alt="예시 통화 시간과 스피커 선택 상태" width="260"> |
 
 ## 시작하기
 
@@ -18,7 +18,7 @@ flutter run --dart-define=WORKER=your-worker.example.com
 ```
 
 - 대화창의 추천 작업은 바로 실행합니다. 둘러보기에서 고른 질문은 전송 전에 수정할 수 있습니다.
-- 근거가 필요한 질문은 웹 검색을 사용합니다. 답변 아래 출처를 탭하면 새 클라우드 브라우저에서 열립니다. 특정 링크나 사이트 내부 검색을 요청하면 Chromium의 실제 동작을 볼 수 있습니다.
+- 근거가 필요한 질문은 웹 검색을 사용합니다. 답변 아래 출처를 탭하면 새 클라우드 브라우저에서 열립니다. 특정 링크를 열거나 사이트 내부 검색을 요청하면 채팅에 원형 썸네일과 작업 상태가 한 줄로 표시됩니다. 이 행을 탭하면 실행 중인 Chromium을 열 수 있습니다.
 - 브라우저는 화면 탭으로 클릭하고 길게 눌러 포인터를 옮깁니다. 세로로 쓸면 스크롤됩니다. 선택한 입력란에 아래 입력창의 텍스트를 보낸 다음 필요하면 Enter를 누릅니다. 세션은 최대 4분입니다.
 - 전화 버튼을 누르면 새 WebRTC 대화를 시작합니다. 원형 버튼으로 음소거, 스피커, 연결된 통화용 Bluetooth 장치를 선택합니다. 빨간 버튼으로 종료합니다. 앱은 통화를 5분으로 제한하며 전사는 채팅에 남습니다. 브라우저 도구는 텍스트 채팅에서 사용합니다.
 - iOS 26 이상에서는 UIKit Liquid Glass를, 이전 iOS에서는 블러 효과를 사용합니다. Android에서는 Material 위젯을 사용합니다.
