@@ -156,6 +156,39 @@ export class Vault extends DurableObject {
     const rows = await this.ctx.storage.list({ prefix: "task:" });
     return [...rows.values()].sort((a, b) => b.time - a.time);
   }
+  async setMessagingToken(token) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const version = crypto.randomUUID();
+    const cipher = await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv, additionalData: utf.encode("fcm:" + version) },
+      await this.key(),
+      utf.encode(token),
+    );
+    await this.ctx.storage.put("fcm", { iv, cipher, version });
+  }
+  async messagingToken() {
+    const row = await this.ctx.storage.get("fcm");
+    if (!row) return null;
+    const plain = await crypto.subtle.decrypt(
+      {
+        name: "AES-GCM",
+        iv: row.iv,
+        additionalData: utf.encode("fcm:" + row.version),
+      },
+      await this.key(),
+      row.cipher,
+    );
+    return {
+      token: new TextDecoder().decode(plain),
+      version: row.version,
+    };
+  }
+  async removeMessagingToken(version) {
+    return this.ctx.storage.transaction(async (tx) => {
+      if (version && (await tx.get("fcm"))?.version !== version) return;
+      await tx.delete("fcm");
+    });
+  }
   async allow(action, limit) {
     const today = new Date().toISOString().slice(0, 10);
     const k = "usage:" + action;

@@ -7,3 +7,9 @@ node_modules/
 /worker/.devices.local.json
 
 /worker/.shell-assets/
+
+# Deployment-specific Firebase configuration
+google-services.json
+GoogleService-Info.plist
+*firebase-adminsdk*.json
+*service-account*.json

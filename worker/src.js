@@ -1,3 +1,4 @@
+import { registerDevice } from "./fcm.js";
 import { connection, checkConnection, kinds } from "./connections.js";
 import { browse } from "./browser.js";
 import { chat, voice, extractMemory } from "./ai.js";
@@ -17,6 +18,7 @@ const limits = {
   "/chat": 150,
   "/voice": 8,
   "/memory": 48,
+  "/messaging": 120,
 };
 export default {
   async fetch(req, env, ctx) {
@@ -48,6 +50,8 @@ export default {
       if (path !== "/chat" && path !== "/memory" && raw.length > 48000)
         return reply({}, 413);
       const body = JSON.parse(raw);
+      if (path === "/messaging")
+        return reply(await registerDevice(env, vault, body));
       if (path === "/voice") return reply(await voice(env, body));
       if (path === "/memory") return reply(await extractMemory(env, body));
       if (path === "/tasks") {
