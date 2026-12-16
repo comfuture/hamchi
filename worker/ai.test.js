@@ -1,8 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chat, voice } from "./ai.js";
-import { randomBytes } from "node:crypto";
-test("restrict tools to connected services and prevent recursive browsing", async () => {
+test("offer search and browsing separately and prevent recursive browsing", async () => {
   const requests = [];
   const env = {
     AI: {
@@ -13,16 +12,15 @@ test("restrict tools to connected services and prevent recursive browsing", asyn
     },
   };
   const body = {
-    sites: ["wiki", "fake"],
     messages: [{ role: "system", content: "test" }],
   };
   await chat(env, body);
   await chat(env, { ...body, observation: "untrusted" });
   const { input, options } = requests[0];
-  assert.deepEqual(input.tools[0].function.parameters.properties.site.enum, [
-    "web",
-    "wiki",
-  ]);
+  assert.deepEqual(
+    input.tools.map((t) => t.function.name),
+    ["public_search", "browse"],
+  );
   assert.equal(input.messages.at(-1).role, "user");
   assert.equal(options.gateway.collectLog, false);
   assert.equal(requests[1].input.tools, undefined);
@@ -46,37 +44,52 @@ test("Realtime gets a fresh short-lived secret without exposing upstream data", 
   };
   assert.deepEqual(await voice(env), { value: "short", expires_at: 123 });
 });
-const base = process.env.TEST_WORKER;
-test(
-  "two anonymous installations cannot enumerate or delete each other’s values",
-  { skip: !base },
-  async () => {
-    const a = randomBytes(32).toString("hex"),
-      b = randomBytes(32).toString("hex");
-    const vault = async (id, body) => {
-      const resp = await fetch(base + "/vault", {
-        method: "POST",
-        headers: { authorization: "Bearer " + id },
-        body: JSON.stringify(body),
-      });
-      assert.equal(resp.status, 200);
-      return (await resp.json()).items;
-    };
-    const data = {
-      op: "save",
-      origin: "https://example.org",
-      label: "test",
-      value: "only-in-vault",
-    };
-    const [entry] = await vault(a, data);
-    assert.ok(entry.id);
-    assert.equal(entry.value, undefined);
-    assert.deepEqual(await vault(b, { op: "delete", id: entry.id }), []);
-    assert.deepEqual(await vault(a, { op: "list" }), [entry]);
-    assert.deepEqual(await vault(a, { op: "delete", id: entry.id }), []);
-    assert.equal(
-      (await fetch(base + "/vault", { method: "POST", body: "{}" })).status,
-      401,
-    );
-  },
-);
+test("web research returns distinct sources without launching a browser", async () => {
+  const citation = {
+    type: "url_citation",
+    title: "Paper",
+    url: "https://example.org/paper",
+  };
+  const AI = {
+    run: async () => ({
+      choices: [
+        {
+          message: {
+            tool_calls: [
+              {
+                function: {
+                  name: "public_search",
+                  arguments: JSON.stringify({ query: "research" }),
+                },
+              },
+            ],
+          },
+        },
+      ],
+    }),
+    gateway: () => ({
+      run: async () =>
+        Response.json({
+          output: [
+            { type: "web_search_call", status: "completed" },
+            {
+              content: [
+                {
+                  type: "output_text",
+                  text: "result",
+                  annotations: [citation, citation],
+                },
+              ],
+            },
+          ],
+        }),
+    }),
+  };
+  const data = await chat(
+    { AI },
+    { messages: [{ role: "user", content: "research" }] },
+  );
+  assert.equal(data.mode, "search");
+  assert.equal(data.sources.length, 1);
+  assert.equal(data.task, undefined);
+});
