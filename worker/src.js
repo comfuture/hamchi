@@ -1,10 +1,17 @@
+import { connection, checkConnection, kinds } from "./connections.js";
 import { browse } from "./browser.js";
 import { chat, voice } from "./ai.js";
 import { authenticate } from "./device.js";
 export { Vault } from "./vault.js";
 const reply = (data, status = 200) =>
   Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
-const limits = { "/browse": 35, "/vault": 400, "/chat": 150, "/voice": 8 };
+const limits = {
+  "/browse": 35,
+  "/connections": 120,
+  "/vault": 400,
+  "/chat": 150,
+  "/voice": 8,
+};
 export default {
   async fetch(req, env, ctx) {
     const path = new URL(req.url).pathname;
@@ -31,6 +38,20 @@ export default {
       const body = JSON.parse(raw);
       if (path === "/voice") return reply(await voice(env));
       if (path === "/chat") return reply(await chat(env, body));
+      if (path === "/connections") {
+        if (body.op === "save") await vault.save(...connection(body));
+        else if (body.op === "check")
+          return reply({
+            ok: await checkConnection(await vault.read(body.id)),
+          });
+        else if (body.op === "delete") {
+          const record = await vault.read(body.id);
+          if (kinds.includes(record?.kind)) await vault.remove(body.id);
+        } else if (body.op !== "list") return reply({}, 400);
+        return reply({
+          items: (await vault.list()).filter((x) => kinds.includes(x.kind)),
+        });
+      }
       if (path === "/vault") {
         if (body.op === "delete") await vault.remove(body.id);
         else if (
@@ -40,7 +61,11 @@ export default {
         )
           await vault.save("value", body.origin, body.label, body.value);
         else if (body.op !== "list") return reply({}, 400);
-        return reply({ items: await vault.list() });
+        return reply({
+          items: (await vault.list()).filter(
+            (x) => !["api", "mcp"].includes(x.kind),
+          ),
+        });
       }
       return reply({}, 404);
     } catch {

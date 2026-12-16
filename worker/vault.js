@@ -81,8 +81,14 @@ export class Vault extends DurableObject {
     const rows = await this.ctx.storage.list({ prefix: "item:" });
     return Promise.all(
       [...rows.keys()].map(async (id) => {
-        const { label, kind, origin } = await this.read(id);
-        return { id, label, kind, origin };
+        const { label, kind, origin, value } = await this.read(id);
+        return {
+          id,
+          label,
+          kind,
+          origin,
+          ...(kind === "login" ? { endpoint: value.endpoint } : {}),
+        };
       }),
     );
   }

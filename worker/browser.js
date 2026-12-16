@@ -43,15 +43,23 @@ async function session(page, vault, m) {
   }
   const item = await vault.read(m.id);
   if (!item || item.origin !== origin) throw Error("different site");
-  if (item.kind === "value") {
+  if (item.kind === "value" || item.kind === "login") {
+    const login = item.kind === "login";
+    const password = login && m.field === "password";
+    const fieldValue = login
+      ? password
+        ? item.value.secret
+        : item.value.username
+      : item.value;
     const ok = await page.evaluate(
-      (o, value) => {
+      (o, value, password) => {
         const el = document.activeElement;
         if (
           location.origin !== o ||
           !(
             el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement
           ) ||
+          (password && el.type !== "password") ||
           el.readOnly ||
           el.disabled
         )
@@ -62,11 +70,13 @@ async function session(page, vault, m) {
         return true;
       },
       origin,
-      item.value,
+      fieldValue,
+      password,
     );
     if (!ok) throw Error("focus");
     return "선택한 칸에 입력했어요.";
   }
+  if (item.kind !== "session") throw Error("not a browser credential");
   const cdp = await page.createCDPSession();
   try {
     for (const c of item.value.cookies) {
