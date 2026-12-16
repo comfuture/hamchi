@@ -14,6 +14,7 @@ import UIKit
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "HamchiSigning")!
+    registrar.register(HamchiGlassFactory(), withId: "hamchi/glass")
     FlutterMethodChannel(name: "hamchi/signing", binaryMessenger: registrar.messenger())
       .setMethodCallHandler { call, result in
         guard let args = call.arguments as? [String: String], let alias = args["alias"],
@@ -77,4 +78,29 @@ import UIKit
     attributes[kSecPrivateKeyAttrs as String] = privateAttrs
     return SecKeyCreateRandomKey(attributes as CFDictionary, nil)
   }
+}
+
+
+private final class HamchiGlassFactory: NSObject, FlutterPlatformViewFactory {
+  func create(withFrame frame: CGRect, viewIdentifier viewId: Int64, arguments args: Any?) -> FlutterPlatformView {
+    HamchiGlass(frame: frame)
+  }
+}
+
+private final class HamchiGlass: NSObject, FlutterPlatformView {
+  private let glass: UIVisualEffectView
+  init(frame: CGRect) {
+    if #available(iOS 26, *) {
+      glass = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
+      glass.cornerConfiguration = .capsule()
+    } else {
+      glass = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
+    }
+    super.init()
+    glass.overrideUserInterfaceStyle = .dark
+    glass.frame = frame
+    glass.isUserInteractionEnabled = false
+  }
+
+  func view() -> UIView { glass }
 }

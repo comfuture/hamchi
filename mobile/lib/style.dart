@@ -210,3 +210,58 @@ void toast(BuildContext context, String text) {
       ),
     );
 }
+
+bool isApple(BuildContext context) =>
+    Theme.of(context).platform == TargetPlatform.iOS;
+
+class PlatformSurface extends StatelessWidget {
+  const PlatformSurface({
+    required this.child,
+    this.tint = surface,
+    this.radius = 28,
+    super.key,
+  });
+  final Widget child;
+  final Color tint;
+  final double radius;
+  @override
+  Widget build(BuildContext context) {
+    if (!isApple(context)) {
+      return Material(
+        color: tint,
+        borderRadius: BorderRadius.circular(radius),
+        child: child,
+      );
+    }
+    return Stack(
+      children: [
+        const Positioned.fill(
+          child: IgnorePointer(
+            child: ClipRRect(
+              borderRadius: BorderRadius.all(Radius.circular(100)),
+              child: UiKitView(viewType: 'hamchi/glass'),
+            ),
+          ),
+        ),
+        DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(100),
+            border: Border.all(
+              color: Colors.white.withValues(alpha: .13),
+              width: .6,
+            ),
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                Colors.white.withValues(alpha: .10),
+                Colors.white.withValues(alpha: .015),
+              ],
+            ),
+          ),
+          child: child,
+        ),
+      ],
+    );
+  }
+}
