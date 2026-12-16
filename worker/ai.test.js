@@ -214,3 +214,36 @@ test("report the current model window and preserve long exchanges through compac
     exchanges,
   );
 });
+test("only capable calls receive Realtime function schemas", async () => {
+  let session;
+  const env = {
+    AI: {
+      gateway: () => ({
+        run: async ([request]) => {
+          session = request.query.session;
+          return Response.json({ value: "test" });
+        },
+      }),
+    },
+  };
+  for (const body of [
+    {},
+    { tools: "agent-v1" },
+    { turnPolicy: "transcript-v1" },
+  ]) {
+    await voice(env, body);
+    assert.equal(session.tools, undefined);
+  }
+  await voice(env, { tools: "agent-v1", turnPolicy: "transcript-v1" });
+  assert.deepEqual(
+    session.tools.map((t) => t.name),
+    ["public_search", "browse", "open_shell", "start_task"],
+  );
+  assert.ok(
+    session.tools.every(
+      (t) => t.type === "function" && t.parameters.type === "object",
+    ),
+  );
+  assert.match(session.instructions, /www\.naver\.com/);
+  assert.doesNotMatch(session.instructions, /도구를 사용할 수 없어/);
+});
