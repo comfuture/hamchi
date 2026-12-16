@@ -1,0 +1,558 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+import 'package:flutter/material.dart';
+import 'api.dart';
+import 'style.dart';
+
+class Remote extends ChangeNotifier {
+  final Api api;
+  Remote(this.api);
+  String url = '', status = '연결 중', notice = '';
+  Uint8List? frame;
+  Offset? pointer;
+  int clicks = 0;
+  bool ended = false;
+  WebSocket? ws;
+  final result = Completer<String>();
+  String get origin => url.startsWith('https://') ? Uri.parse(url).origin : '';
+  String get host => origin.isEmpty ? '새 탭' : Uri.parse(origin).host;
+  Future<void> start([Json? task]) async {
+    try {
+      final socket = await api.browser();
+      if (ended) {
+        socket.close();
+        return;
+      }
+      ws = socket;
+      socket.listen(
+        (raw) {
+          if (ended) return;
+          final m = jsonDecode(raw);
+          if (m['frame'] != null) {
+            frame = base64Decode(m['frame']);
+            url = m['url'];
+          }
+          if (m['x'] != null) {
+            pointer = Offset(m['x'].toDouble(), m['y'].toDouble());
+            if (m['click'] == true) clicks++;
+          }
+          if (m['status'] != null) status = m['status'];
+          if (m['observation'] != null && !result.isCompleted)
+            result.complete(m['observation']);
+          if (m['notice'] != null) notice = m['notice'];
+          if (m['error'] != null) {
+            notice = m['error'];
+            status = '실행 오류';
+            if (!result.isCompleted) result.complete('');
+          }
+          notifyListeners();
+        },
+        onDone: stop,
+        onError: (_) => stop(),
+      );
+      send(task == null ? {'op': 'start'} : {'op': 'search', ...task});
+    } catch (_) {
+      stop();
+    }
+  }
+
+  void send(Json data) {
+    if (ended) return;
+    notice = '';
+    ws?.add(jsonEncode(data));
+  }
+
+  void stop() {
+    if (ended) return;
+    ended = true;
+    ws?.close();
+    status = '세션 종료';
+    if (!result.isCompleted) result.complete('');
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    stop();
+    super.dispose();
+  }
+}
+
+class Screen extends StatelessWidget {
+  const Screen(this.remote, {this.manual = false, super.key});
+  final Remote remote;
+  final bool manual;
+  @override
+  Widget build(BuildContext context) => AspectRatio(
+    aspectRatio: 420 / 600,
+    child: LayoutBuilder(
+      builder: (_, box) {
+        final p = remote.pointer;
+        Json coords(String op, Offset at) => {
+          'op': op,
+          'x': at.dx * 420 / box.maxWidth,
+          'y': at.dy * 600 / box.maxHeight,
+        };
+        return GestureDetector(
+          onTapUp: manual
+              ? (d) => remote.send(coords('tap', d.localPosition))
+              : null,
+          onLongPressMoveUpdate: manual
+              ? (d) => remote.send(coords('move', d.localPosition))
+              : null,
+          onVerticalDragEnd: manual
+              ? (d) => remote.send({
+                  'op': 'scroll',
+                  'dy': (d.primaryVelocity ?? 0) > 0 ? -320 : 320,
+                })
+              : null,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (remote.frame == null)
+                const Center(child: CircularProgressIndicator(color: lilac))
+              else
+                Image.memory(
+                  remote.frame!,
+                  gaplessPlayback: true,
+                  fit: BoxFit.fill,
+                ),
+              if (p != null)
+                AnimatedPositioned(
+                  duration: const Duration(milliseconds: 200),
+                  curve: Curves.easeOut,
+                  left: p.dx * box.maxWidth / 420 - 6,
+                  top: p.dy * box.maxHeight / 600 - 4,
+                  child: const Stack(
+                    children: [
+                      Icon(
+                        Icons.near_me,
+                        shadows: [Shadow(color: Colors.black38, blurRadius: 5)],
+                        size: 27,
+                        color: Colors.white,
+                      ),
+                      Positioned(
+                        left: 3,
+                        top: 3,
+                        child: Icon(Icons.near_me, color: purple, size: 21),
+                      ),
+                    ],
+                  ),
+                ),
+              if (p != null && remote.clicks > 0)
+                Positioned(
+                  left: p.dx * box.maxWidth / 420 - 24,
+                  top: p.dy * box.maxHeight / 600 - 24,
+                  child: TweenAnimationBuilder<double>(
+                    key: ValueKey(remote.clicks),
+                    tween: Tween(begin: 0, end: 1),
+                    duration: const Duration(milliseconds: 620),
+                    builder: (_, v, _) => Transform.scale(
+                      scale: v,
+                      child: Container(
+                        width: 48,
+                        height: 48,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: purple.withValues(alpha: 1 - v),
+                            width: 4,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    ),
+  );
+}
+
+class BrowserView extends StatefulWidget {
+  const BrowserView(this.api, {this.remote, super.key});
+  final Api api;
+  final Remote? remote;
+  @override
+  State<BrowserView> createState() => _BrowserViewState();
+}
+
+class _BrowserViewState extends State<BrowserView> {
+  late Remote r = widget.remote ?? Remote(widget.api);
+  final input = TextEditingController();
+  bool private = true;
+  @override
+  void initState() {
+    super.initState();
+    if (widget.remote == null) r.start();
+  }
+
+  @override
+  void dispose() {
+    input.dispose();
+    if (widget.remote == null) r.dispose();
+    super.dispose();
+  }
+
+  void type() {
+    if (input.text.isEmpty) return;
+    r.send({'op': 'type', 'text': input.text});
+    input.clear();
+  }
+
+  Future<void> address() async {
+    final next = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('사이트 열기'),
+        content: TextField(
+          autofocus: true,
+          keyboardType: TextInputType.url,
+          decoration: const InputDecoration(hintText: 'example.com'),
+          onSubmitted: (s) => Navigator.pop(ctx, s.trim()),
+        ),
+      ),
+    );
+    if (next != null && next.isNotEmpty)
+      r.send({
+        'op': 'go',
+        'url': next.startsWith('https://') ? next : 'https://$next',
+      });
+  }
+
+  void vault() {
+    if (r.origin.isEmpty) {
+      toast(context, '먼저 HTTPS 사이트를 열어 주세요.');
+      return;
+    }
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => VaultView(widget.api, remote: r)),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: r,
+    builder: (_, _) => Scaffold(
+      appBar: AppBar(
+        title: const Text('클라우드 브라우저'),
+        actions: [
+          IconButton(
+            onPressed: vault,
+            icon: const Icon(Icons.lock_outline_rounded),
+            tooltip: 'Cloud Vault',
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+          child: Column(
+            children: [
+              Container(
+                decoration: pill(),
+                child: Row(
+                  children: [
+                    IconButton(
+                      onPressed: () => r.send({'op': 'back'}),
+                      icon: const Icon(Icons.chevron_left),
+                    ),
+                    Expanded(
+                      child: InkWell(
+                        onTap: address,
+                        child: Center(
+                          child: Text(
+                            r.origin.isEmpty ? '주소 입력' : r.host,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => r.send({'op': 'reload'}),
+                      icon: const Icon(Icons.refresh, size: 20),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+              Expanded(
+                child: Center(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(16),
+                    child: Screen(r, manual: !r.ended),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Text(
+                  r.notice.isEmpty ? r.status : r.notice,
+                  style: const TextStyle(fontSize: 13, color: lilac),
+                ),
+              ),
+              if (r.ended)
+                TextButton(
+                  onPressed: () => Navigator.pushReplacement(
+                    context,
+                    MaterialPageRoute(builder: (_) => BrowserView(widget.api)),
+                  ),
+                  child: const Text('새 브라우저 열기'),
+                )
+              else
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: input,
+                        obscureText: private,
+                        enableSuggestions: false,
+                        autocorrect: false,
+                        onSubmitted: (_) => type(),
+                        decoration: InputDecoration(
+                          isDense: true,
+                          hintText: '선택한 칸에 입력',
+                          prefixIcon: IconButton(
+                            onPressed: () => setState(() => private = !private),
+                            icon: Icon(
+                              private
+                                  ? Icons.visibility_off_outlined
+                                  : Icons.visibility_outlined,
+                              size: 18,
+                            ),
+                          ),
+                          suffixIcon: IconButton(
+                            onPressed: type,
+                            icon: const Icon(
+                              Icons.arrow_circle_up_rounded,
+                              color: lilac,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    for (final k in ['Tab', 'Backspace', 'Enter'])
+                      IconButton(
+                        tooltip: k,
+                        onPressed: () => r.send({'op': 'key', 'key': k}),
+                        icon: Icon(
+                          k == 'Tab'
+                              ? Icons.keyboard_tab
+                              : k == 'Enter'
+                              ? Icons.keyboard_return
+                              : Icons.backspace_outlined,
+                          size: 20,
+                        ),
+                      ),
+                  ],
+                ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+class VaultView extends StatefulWidget {
+  const VaultView(this.api, {this.remote, super.key});
+  final Api api;
+  final Remote? remote;
+  @override
+  State<VaultView> createState() => _VaultViewState();
+}
+
+class _VaultViewState extends State<VaultView> {
+  late final String origin = widget.remote?.origin ?? '';
+  List? items;
+  bool failed = false;
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  Future<void> load([Json body = const {'op': 'list'}]) async {
+    try {
+      final res = await widget.api.post('/vault', body);
+      if (mounted)
+        setState(() {
+          items = (res['items'] as List)
+              .where((i) => origin.isEmpty || i['origin'] == origin)
+              .toList();
+          failed = false;
+        });
+    } catch (_) {
+      if (mounted) setState(() => failed = true);
+    }
+  }
+
+  Future<void> add() async {
+    final site = TextEditingController(text: origin),
+        label = TextEditingController(),
+        value = TextEditingController();
+    final body = await showDialog<Json>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('값 저장'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: site,
+              enabled: origin.isEmpty,
+              decoration: const InputDecoration(hintText: '사이트 주소'),
+            ),
+            TextField(
+              controller: label,
+              decoration: const InputDecoration(hintText: '이름 · 예) 이메일'),
+            ),
+            TextField(
+              controller: value,
+              obscureText: true,
+              autocorrect: false,
+              enableSuggestions: false,
+              decoration: const InputDecoration(hintText: '저장할 값'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('취소'),
+          ),
+          TextButton(
+            onPressed: () {
+              final s = site.text.trim();
+              final u = Uri.tryParse(s.contains('://') ? s : 'https://$s');
+              if (u == null ||
+                  u.scheme != 'https' ||
+                  u.host.isEmpty ||
+                  label.text.trim().isEmpty ||
+                  value.text.isEmpty)
+                return;
+              Navigator.pop(ctx, {
+                'op': 'save',
+                'origin': u.origin,
+                'label': label.text.trim(),
+                'value': value.text,
+              });
+            },
+            child: const Text('저장'),
+          ),
+        ],
+      ),
+    );
+    if (body != null) await load(body);
+  }
+
+  Future<void> remove(Json item) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('${item['label']} 삭제할까요?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('취소'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('삭제'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) load({'op': 'delete', 'id': item['id']});
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: const Text('Cloud Vault'),
+      actions: [IconButton(onPressed: add, icon: const Icon(Icons.add))],
+    ),
+    body: ListView(
+      padding: const EdgeInsets.all(20),
+      children: [
+        const Icon(Icons.lock_outline_rounded, color: lilac, size: 42),
+        const SizedBox(height: 14),
+        Text(
+          origin.isEmpty
+              ? '사이트별로 로그인 세션과 값을 암호화해 보관해요.\n앱을 삭제하면 다시 찾을 수 없어요.'
+              : '$origin\n이 사이트에만 저장한 정보를 사용할 수 있어요.',
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: muted, height: 1.6),
+        ),
+        const SizedBox(height: 24),
+        if (origin.isNotEmpty)
+          FilledButton.tonalIcon(
+            onPressed: () {
+              widget.remote!.send({'op': 'saveSession', 'origin': origin});
+              Navigator.pop(context);
+            },
+            icon: const Icon(Icons.key),
+            label: const Text('현재 로그인 세션 저장'),
+          ),
+        const SizedBox(height: 12),
+        if (failed)
+          TextButton(
+            onPressed: () => load(),
+            child: const Text('오류가 발생했어요. 다시 불러오기'),
+          )
+        else if (items == null)
+          const Center(child: CircularProgressIndicator())
+        else if (items!.isEmpty)
+          const Padding(
+            padding: EdgeInsets.all(32),
+            child: Center(
+              child: Text('저장된 항목이 없어요.', style: TextStyle(color: muted)),
+            ),
+          )
+        else
+          for (final i in items!)
+            Card(
+              color: surface,
+              child: ListTile(
+                leading: Icon(
+                  i['kind'] == 'value' ? Icons.password : Icons.public,
+                ),
+                title: Text(i['label']),
+                subtitle: Text(
+                  origin.isEmpty
+                      ? i['origin']
+                      : i['kind'] == 'value'
+                      ? '선택한 칸에 입력'
+                      : '세션 복원',
+                ),
+                onTap: origin.isEmpty
+                    ? null
+                    : () {
+                        widget.remote!.send({
+                          'op': 'fill',
+                          'origin': origin,
+                          'id': i['id'],
+                        });
+                        Navigator.pop(context);
+                      },
+                trailing: IconButton(
+                  onPressed: () => remove(i),
+                  icon: const Icon(Icons.delete_outline),
+                ),
+              ),
+            ),
+        OutlinedButton.icon(
+          onPressed: add,
+          icon: const Icon(Icons.add),
+          label: const Text('값 추가'),
+        ),
+      ],
+    ),
+  );
+}
