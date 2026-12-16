@@ -141,7 +141,11 @@ export class AgentJob extends WorkflowEntrypoint {
                 result = {
                   failed: true,
                   output:
-                    "도구를 실행하지 못했어요. 주소나 입력을 확인해 주세요.",
+                    action.tool === "browser"
+                      ? "브라우저를 시작하거나 페이지를 읽지 못했어요. 기존 검색 근거나 다른 공개 출처를 활용하세요."
+                      : action.tool === "search"
+                        ? "검색 서비스에서 결과를 받지 못했어요. 이미 확인한 출처를 활용하거나 공개 원문을 열어 보세요."
+                        : "셸을 실행하지 못했어요. 입력과 실행 환경을 확인해 주세요.",
                 };
               }
               if (result.busy) {

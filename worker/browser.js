@@ -1,3 +1,4 @@
+import { secure, readPage, dismissDialogs } from "./public-page.js";
 import puppeteer from "@cloudflare/puppeteer";
 import { CredentialGate } from "./credential-form.js";
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -12,19 +13,6 @@ function home(site) {
   return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
  <style>*{box-sizing:border-box}body{margin:0;font:16px system-ui;color:#26223a;background:radial-gradient(ellipse at top,#e4dcff,transparent 68%),#faf9ff;text-align:center;padding:120px 26px}i{font-style:normal;color:#8261ea;font-size:40px}h1{letter-spacing:-1.6px;font-size:38px;margin:12px 0 30px}form{display:flex;background:white;box-shadow:0 10px 42px #5744a322;border-radius:30px;padding:6px;border:1px solid #ded9f8}input{width:0;flex:1;outline:none;border:none;font-size:18px;margin-left:14px}button{border:0;background:#7654e5;border-radius:100%;width:44px;height:44px;font-size:24px;color:white}p{color:#756c92;margin:26px;letter-spacing:2px;font-size:11px}</style>
  <i>✦</i><h1>${title}</h1><form action="${url}"><input name="${field}" autocomplete="off" placeholder="Search"><button>→</button></form><p>HAMCHI &nbsp; / &nbsp; CLOUD</p>`;
-}
-function secure(s) {
-  const u = new URL(s);
-  if (
-    u.protocol !== "https:" ||
-    u.username ||
-    u.password ||
-    u.port ||
-    !u.hostname.includes(".") ||
-    /^(\d+\.){3}\d+$/.test(u.hostname)
-  )
-    throw Error("url");
-  return u;
 }
 async function session(page, vault, m) {
   const { origin, hostname } = secure(page.url());
@@ -284,6 +272,10 @@ export function browse(env, vault, ctx) {
         return;
       }
       page = await browser.newPage();
+      // Unanswered dialogs block all CDP operations, including screenshots.
+      dismissDialogs(page, () =>
+        send({ notice: "사이트 대화상자를 닫았어요." }),
+      );
       credentials = new CredentialGate(page, vault);
       await page.setViewport({
         width: 420,
@@ -410,49 +402,19 @@ export function browse(env, vault, ctx) {
 
 // A workflow never attaches to the user's interactive browser or restores cookies.
 export async function readPublicPage(env, target) {
-  const url = secure(target);
+  let url;
+  try {
+    url = secure(target);
+  } catch {
+    return {
+      failed: true,
+      output:
+        "공개 HTTPS 주소가 필요합니다. 검색 결과에서 정확한 원문 주소를 확인하세요.",
+    };
+  }
   const browser = await puppeteer.launch(env.BROWSER);
   try {
-    const page = await browser.newPage();
-    await page.setRequestInterception(true);
-    page.on("request", (req) => {
-      let allow = false;
-      try {
-        secure(req.url());
-        allow = req.method() === "GET";
-      } catch {}
-      (allow ? req.continue() : req.abort()).catch(() => {});
-    });
-    const response = await page.goto(url.href, {
-      waitUntil: "domcontentloaded",
-      timeout: 20000,
-    });
-    await wait(650);
-    const data = await page.evaluate(() => ({
-      title: document.title.slice(0, 180),
-      body: (document.querySelector("main") || document.body).innerText.slice(
-        0,
-        2700,
-      ),
-      links: [...document.links]
-        .filter((a) => a.innerText.trim() && a.href.startsWith("https://"))
-        .slice(0, 6)
-        .map(
-          (a) => a.innerText.trim().slice(0, 45) + " " + a.href.slice(0, 170),
-        ),
-    }));
-    return {
-      output: [
-        page.url(),
-        response?.status(),
-        data.title,
-        data.body,
-        ...data.links,
-      ]
-        .join("\n")
-        .slice(0, 4000),
-      failed: !response?.ok(),
-    };
+    return await readPage(await browser.newPage(), url.href);
   } finally {
     await browser.close().catch(() => {});
   }
