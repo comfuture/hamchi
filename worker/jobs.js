@@ -16,6 +16,7 @@ export async function startJob(env, { owner, vault }, body, goal) {
     kind: "user",
     message,
     goal: goal || message,
+    tableColumns: [2, 3, 4].includes(body.tableColumns) ? body.tableColumns : 3,
     instructions: String(body.instructions || "").slice(0, 1200),
   });
   try {
@@ -59,7 +60,9 @@ export async function jobRequest(env, access, body) {
   const data = await vault.task(id);
   return {
     ...data,
-    entries: data.entries.map(({ instructions, goal, ...entry }) => entry),
+    entries: data.entries.map(
+      ({ instructions, goal, tableColumns, ...entry }) => entry,
+    ),
   };
 }
 

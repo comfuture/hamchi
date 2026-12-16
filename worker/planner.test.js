@@ -225,3 +225,27 @@ test("replans a duplicate without search and charges every query to the step lim
     false,
   );
 });
+test("chat and durable tasks use bounded, device-specific Markdown tables", async () => {
+  for (const [value, expected] of [
+    [2, 2],
+    [3, 3],
+    [4, 4],
+    ["unsafe", 3],
+    [undefined, 3],
+  ]) {
+    const inspect = ({ input }) => {
+      assert.ok(input[0].content.includes("최대 " + expected + "열"));
+      assert.ok(!input[0].content.includes("unsafe"));
+    };
+    await decide(
+      model('{"tool":"finish","message":"완료"}', inspect),
+      [{ message: "비교", tableColumns: value }],
+      true,
+    );
+    await chat(model('{"steps":[],"answer":"결과"}', inspect), {
+      agent: true,
+      messages: [{ role: "user", content: "비교" }],
+      tableColumns: value,
+    });
+  }
+});

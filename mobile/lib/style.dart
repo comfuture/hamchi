@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderTable;
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 
 const bg = Color(0xff101115),
@@ -274,7 +275,45 @@ const _body = TextStyle(
   letterSpacing: -.25,
 );
 
-Widget _answer(BuildContext context, String text, ValueChanged<String> onLink) {
+int replyColumns(BuildContext context) {
+  final width = MediaQuery.sizeOf(context).width * .82 - 30;
+  final scaled = width * 14 / MediaQuery.textScalerOf(context).scale(14);
+  return scaled < 270
+      ? 2
+      : scaled < 450
+      ? 3
+      : 4;
+}
+
+// Markdown puts intrinsic tables inside a horizontal scroller. Wrap long
+// labels in compact tables while keeping wider, older replies scrollable.
+class _ReplyColumn extends IntrinsicColumnWidth {
+  const _ReplyColumn(this.width, this.limit);
+  final double width;
+  final int limit;
+
+  double _cap(Iterable<RenderBox> cells, double natural) {
+    final table = cells.firstOrNull?.parent;
+    if (table is! RenderTable || table.columns == 0) return natural;
+    final cap = table.columns <= limit ? width / table.columns : width * .65;
+    return math.min(natural, cap);
+  }
+
+  @override
+  double minIntrinsicWidth(Iterable<RenderBox> cells, double containerWidth) =>
+      _cap(cells, super.minIntrinsicWidth(cells, containerWidth));
+
+  @override
+  double maxIntrinsicWidth(Iterable<RenderBox> cells, double containerWidth) =>
+      _cap(cells, super.maxIntrinsicWidth(cells, containerWidth));
+}
+
+Widget _answer(
+  BuildContext context,
+  String text,
+  ValueChanged<String> onLink,
+  double width,
+) {
   final heading = _body.copyWith(fontWeight: FontWeight.bold, height: 1.35);
   final cell = _body.copyWith(fontSize: 14);
   return SelectionArea(
@@ -318,7 +357,7 @@ Widget _answer(BuildContext context, String text, ValueChanged<String> onLink) {
         blockquoteDecoration: const BoxDecoration(
           border: Border(left: BorderSide(color: lilac, width: 3)),
         ),
-        tableColumnWidth: const IntrinsicColumnWidth(),
+        tableColumnWidth: _ReplyColumn(width, replyColumns(context)),
         tableScrollbarThumbVisibility: true,
         tablePadding: const EdgeInsets.only(bottom: 9),
         tableBorder: TableBorder.all(color: Colors.white24),
@@ -360,7 +399,10 @@ Widget message(
     child:
         child ??
         (!mine && onLink != null
-            ? _answer(context, text, onLink)
+            ? LayoutBuilder(
+                builder: (context, constraints) =>
+                    _answer(context, text, onLink, constraints.maxWidth),
+              )
             : SelectableText(text, style: _body)),
   ),
 );

@@ -185,7 +185,14 @@ class _ChatState extends State<Chat> {
       VoiceView(
         api,
         session,
-        CallTools(api, shells, jobs, trackJob, tabs: browsers),
+        CallTools(
+          api,
+          shells,
+          jobs,
+          trackJob,
+          tabs: browsers,
+          tableColumns: replyColumns(context),
+        ),
       ),
     );
     session.finish();
@@ -222,7 +229,11 @@ class _ChatState extends State<Chat> {
     try {
       await api.memory.beforeTurn();
       if (!mounted) return;
-      final body = {...api.memory.request(messages), 'agent': true};
+      final body = {
+        ...api.memory.request(messages),
+        'agent': true,
+        'tableColumns': replyColumns(context),
+      };
       var res = await api.post('/chat', body);
       if (!mounted) return;
       if (res['job'] case final String id) {

@@ -8,11 +8,18 @@ import 'style.dart';
 
 /// The chat owns the browser tabs. Calls only borrow the active session.
 class CallTools extends ChangeNotifier {
-  CallTools(this.api, this.shells, this.jobs, this.onJob, {BrowserTabs? tabs})
-    : tabs = tabs ?? BrowserTabs(api),
-      ownsTabs = tabs == null {
+  CallTools(
+    this.api,
+    this.shells,
+    this.jobs,
+    this.onJob, {
+    BrowserTabs? tabs,
+    this.tableColumns = 3,
+  }) : tabs = tabs ?? BrowserTabs(api),
+       ownsTabs = tabs == null {
     this.tabs.addListener(changedTab);
   }
+  final int tableColumns;
   final BrowserTabs tabs;
   final bool ownsTabs;
   void changedTab() {
@@ -96,6 +103,7 @@ class CallTools extends ChangeNotifier {
         final request = field('goal', 2800);
         final response = await api.post('/tasks', {
           'op': 'start',
+          'tableColumns': tableColumns,
           'instructions': api.memory.instructions,
           'messages': [
             {'role': 'user', 'content': request},

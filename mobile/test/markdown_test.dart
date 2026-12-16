@@ -5,6 +5,51 @@ import 'package:hamchi/style.dart';
 
 void main() {
   testWidgets(
+    'compact tables wrap within the bubble at each display size and type scale',
+    (t) async {
+      for (final (width, scale, columns) in [
+        (320.0, 1.0, 2),
+        (384.0, 1.0, 3),
+        (390.0, 1.3, 2),
+        (760.0, 1.0, 4),
+      ]) {
+        await t.binding.setSurfaceSize(Size(width, 800));
+        final row = List.filled(columns, '길게 이어지는 항목 설명').join('|');
+        final rule = List.filled(columns, '---').join('|');
+        await t.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: MediaQuery(
+                data: MediaQueryData(
+                  size: Size(width, 800),
+                  textScaler: TextScaler.linear(scale),
+                ),
+                child: Builder(
+                  builder: (context) {
+                    expect(replyColumns(context), columns);
+                    return message(
+                      context,
+                      '|$row|\n|$rule|\n|$row|',
+                      false,
+                      onLink: (_) {},
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        );
+        expect(
+          t.getSize(find.byType(Table)).width,
+          lessThanOrEqualTo(width * .82 - 30 + .01),
+        );
+        expect(t.takeException(), isNull);
+      }
+      await t.binding.setSurfaceSize(null);
+    },
+  );
+
+  testWidgets(
     'assistant Markdown fits a phone and only opens explicit HTTPS taps',
     (t) async {
       final links = <String>[];
