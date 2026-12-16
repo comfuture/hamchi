@@ -1,3 +1,5 @@
+import { directBackend } from "unkernel/node";
+import { webNetwork } from "./shell-network.js";
 import { pythonDisk } from "./python-disk.js";
 import { DurableObject } from "cloudflare:workers";
 import { BaseDisk, createKernel } from "unkernel/web";
@@ -30,10 +32,10 @@ if (wait)
 // One running kernel per JS thread. Never share a guest between DOs.
 let lease;
 const pythonEnv = {
-  UV_OFFLINE: "1",
+  UV_NO_BUILD: "1",
+  UV_CONCURRENT_DOWNLOADS: "2",
+  UV_HTTP_RETRIES: "1",
   UV_PYTHON_DOWNLOADS: "never",
-  UV_NO_INDEX: "1",
-  UV_FIND_LINKS: "/usr/share/wheels",
   UV_LINK_MODE: "copy",
   UV_CONCURRENT_INSTALLS: "1",
   UV_NO_PROGRESS: "1",
@@ -67,7 +69,7 @@ async function boot(assets, storage) {
         read: (pos, len) => base.subarray(pos, pos + len),
       }),
       disks: [new BaseDisk(tools)],
-      net: false,
+      net: webNetwork(directBackend()),
     });
     vm.exited.then(release, release);
     try {

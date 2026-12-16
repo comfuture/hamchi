@@ -129,7 +129,7 @@ try {
   await sleep(1700);
   const next = open(
     1,
-    "id; test ! -e /tmp/sample && echo fresh; python3 --version && uv --version && uv pip install --target /tmp/libs python-dateutil && PYTHONPATH=/tmp/libs python3 -c 'from datetime import date; from dateutil.relativedelta import relativedelta; print(date(2024,1,31)+relativedelta(months=1))'; echo STATUS$?",
+    "id; test ! -e /tmp/sample && echo fresh; python3 --version && uv --version && curl --version && uv venv --offline /tmp/env && /tmp/env/bin/python -c 'from datetime import date,timedelta;print(date(2024,3,1)-timedelta(days=1))'; echo STATUS$?",
   );
   for (let i = 0; i < 80 && !next.ok; i++) await sleep(500);
   await sleep(500);
