@@ -1,9 +1,12 @@
+import AVFoundation
 import Flutter
 import Security
 import UIKit
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+  private var tone: AVAudioPlayer?
+
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
@@ -15,6 +18,21 @@ import UIKit
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "HamchiSigning")!
     registrar.register(HamchiGlassFactory(), withId: "hamchi/glass")
+    FlutterMethodChannel(name: "hamchi/tones", binaryMessenger: registrar.messenger())
+      .setMethodCallHandler { [weak self] call, result in
+        self?.tone?.stop()
+        self?.tone = nil
+        if call.method == "stop" { result(nil); return }
+        guard let data = call.arguments as? FlutterStandardTypedData,
+              let player = try? AVAudioPlayer(data: data.data) else {
+          result(FlutterError(code: "audio", message: "Invalid call tone", details: nil))
+          return
+        }
+        player.numberOfLoops = call.method == "ring" ? -1 : 0
+        self?.tone = player
+        player.play()
+        result(nil)
+      }
     FlutterMethodChannel(name: "hamchi/signing", binaryMessenger: registrar.messenger())
       .setMethodCallHandler { call, result in
         guard let args = call.arguments as? [String: String], let alias = args["alias"],

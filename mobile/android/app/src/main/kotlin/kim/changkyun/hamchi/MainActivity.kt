@@ -1,5 +1,8 @@
 package kim.changkyun.hamchi
 
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -13,6 +16,17 @@ import java.security.Signature
 import java.security.spec.ECGenParameterSpec
 
 class MainActivity : FlutterActivity() {
+    private var tone: AudioTrack? = null
+    private fun stopTone() {
+        tone?.release()
+        tone = null
+    }
+
+    override fun onDestroy() {
+        stopTone()
+        super.onDestroy()
+    }
+
     private var permissionCallback: MethodChannel.Result? = null
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
@@ -25,6 +39,32 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hamchi/tones")
+            .setMethodCallHandler { call, result ->
+                stopTone()
+                try {
+                    if (call.method != "stop") {
+                        val wav = call.arguments as ByteArray
+                        val size = wav.size - 44
+                        val track = AudioTrack.Builder()
+                            .setAudioAttributes(AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION_SIGNALLING)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                            .setAudioFormat(AudioFormat.Builder().setSampleRate(16000)
+                                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+                            .setTransferMode(AudioTrack.MODE_STATIC).setBufferSizeInBytes(size).build()
+                        tone = track
+                        check(track.write(wav, 44, size) == size)
+                        if (call.method == "ring") track.setLoopPoints(0, size / 2, -1)
+                        track.play()
+                    }
+                    result.success(null)
+                } catch (e: Exception) {
+                    stopTone()
+                    result.error("audio", "Tone unavailable", null)
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hamchi/audio")
             .setMethodCallHandler { call, result ->
                 val permission = android.Manifest.permission.BLUETOOTH_CONNECT

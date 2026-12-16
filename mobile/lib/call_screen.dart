@@ -45,6 +45,7 @@ class _VoiceViewState extends State<VoiceView> {
   void initState() {
     super.initState();
     call.start().catchError((e) {
+      if (call.closed) return;
       call.close();
       update(
         e is DailyLimit

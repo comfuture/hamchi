@@ -4,6 +4,7 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:http/http.dart' as http;
 import 'api.dart';
 import 'call_history.dart';
+import 'call_cues.dart';
 
 class Call {
   Call(this.api, this.status, this.session);
@@ -15,8 +16,36 @@ class Call {
   RTCDataChannel? channel;
   bool closed = false;
   bool _muted = false;
-  Timer? timer;
+  final cues = CallCues();
+  Timer? timer, connectTimer;
+
+  Future<void> _greet() async {
+    if (closed) return;
+    try {
+      await channel!.send(
+        RTCDataChannelMessage(
+          jsonEncode({
+            'type': 'response.create',
+            'response': {
+              'instructions':
+                  '밝고 다정한 한국어로 “안녕하세요, 햄치예요! 무엇을 도와드릴까요?”라고 한 번만 짧게 인사한 뒤 사용자의 말을 기다려 주세요.',
+            },
+          }),
+        ),
+      );
+    } catch (_) {
+      if (!closed) status('듣고 있어요');
+    }
+  }
+
   Future<void> start() async {
+    cues.start();
+    connectTimer = Timer(const Duration(seconds: 40), () {
+      if (!closed && !session.connected) {
+        close();
+        status('연결 시간이 초과됐어요');
+      }
+    });
     final input = await navigator.mediaDevices.getUserMedia({
       'audio': {'echoCancellation': true, 'noiseSuppression': true},
       'video': false,
@@ -40,16 +69,31 @@ class Call {
       if (!closed && event.track.kind == 'audio') event.track.enabled = true;
     };
     await peer.addTrack(input.getAudioTracks().first, input);
-    channel = await peer.createDataChannel('oai-events', RTCDataChannelInit());
+    if (closed) return;
+    final data = await peer.createDataChannel(
+      'oai-events',
+      RTCDataChannelInit(),
+    );
+    if (closed) {
+      await data.close();
+      return;
+    }
+    channel = data;
     channel!.onMessage = (m) {
       if (closed) return;
       final event = jsonDecode(m.text);
       session.record(event);
       switch (event['type']) {
         case 'session.created':
-          status('듣고 있어요');
+          connectTimer?.cancel();
+          status('통화 연결됨');
+          unawaited(cues.connected(_greet));
+          break;
+        case 'response.created':
+          cues.speechStarted();
           break;
         case 'input_audio_buffer.speech_started':
+          cues.speechStarted();
           status('말씀하세요');
           break;
         case 'input_audio_buffer.speech_stopped':
@@ -116,6 +160,8 @@ class Call {
   Future<void> close() async {
     if (closed) return;
     closed = true;
+    connectTimer?.cancel();
+    cues.stop();
     session.finish();
     timer?.cancel();
     for (final track in stream?.getTracks() ?? <MediaStreamTrack>[]) {
