@@ -16,7 +16,7 @@ const limits = {
   "/connections": 120,
   "/vault": 400,
   "/chat": 150,
-  "/voice": 8,
+  "/voice": 20,
   "/memory": 48,
   "/messaging": 120,
 };
