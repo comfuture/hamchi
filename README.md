@@ -63,7 +63,7 @@ uv는 요청 시 PyPI에서 호환되는 wheel을 다운로드합니다. 소스 
 
 Android에서 첫 백그라운드 작업을 시작할 때 알림 권한을 요청합니다. 처음에 거부했더라도 **설정 → 알림 → 작업 알림**에서 다시 켤 수 있습니다. Android 알림 설정이 열리면 알림을 허용하고 햄치로 돌아오세요. 앱에서 스위치를 끄면 해당 설치의 수신 등록이 삭제되고 직접 다시 켤 때까지 유지됩니다. 앱은 실행하거나 화면으로 돌아올 때 권한과 Firebase 설치 ID를 확인합니다. Worker는 기기 서명을 검증하고 설치별 Vault에 설치 ID를 암호화해 저장합니다.
 
-앱이 백그라운드에 있을 때 작업이 완료되거나 실패하면 ‘작업 완료’ 채널로 알림을 받습니다. 알림에는 작업 내용을 담지 않습니다. 알림을 누르면 해당 설치의 서명으로 작업 기록을 조회합니다.
+앱이 백그라운드에 있을 때 작업이 완료되거나 실패하면 ‘작업 결과’ 채널에서 높은 중요도로 배너와 소리를 요청합니다. 방해 금지, 무음 및 시스템 팝업 설정에 따라 표시와 소리가 제한됩니다. 기존 채널을 직접 조정했거나 Android 10 이하에서 업그레이드한 경우 기존 ‘작업 완료’ 채널을 유지합니다. 알림에는 작업 내용을 담지 않습니다. 알림을 누르면 해당 설치의 서명으로 작업 기록을 조회합니다.
 
 - Firebase에서 Android 패키지 `kim.changkyun.hamchi`를 등록합니다. 개발 앱을 함께 설치하는 경우 `kim.changkyun.hamchi.debug`도 등록한 후 두 패키지가 포함된 `google-services.json`을 `mobile/android/app/`에 둡니다.
 - [FCM HTTP v1](https://firebase.google.com/docs/cloud-messaging/send/v1-api)을 활성화하고 `cloudmessaging.messages.create` 권한이 있는 전용 서비스 계정의 JSON을 `worker`에서 `npx wrangler secret put FCM_SERVICE_ACCOUNT`의 표준 입력으로 등록합니다. 발송용 키는 앱과 저장소에 넣지 않습니다.

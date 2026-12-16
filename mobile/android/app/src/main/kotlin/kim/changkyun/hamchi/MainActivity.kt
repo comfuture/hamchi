@@ -42,16 +42,37 @@ class MainActivity : FlutterActivity() {
         taskFrom(intent)?.let { notifications?.invokeMethod("open", it) }
     }
 
+    // Android does not let an app raise the importance of an existing channel.
+    // FCM falls back to the manifest's "tasks" channel for older installations
+    // and people who customized their original channel.
+    @android.annotation.TargetApi(26)
+    private fun taskChannel(manager: NotificationManager): NotificationChannel {
+        val id = "task_results"
+        manager.getNotificationChannel(id)?.let { return it }
+        val legacy = manager.getNotificationChannel("tasks")
+        if (legacy != null && (
+            legacy.importance != NotificationManager.IMPORTANCE_DEFAULT ||
+            legacy.sound != Settings.System.DEFAULT_NOTIFICATION_URI ||
+            legacy.shouldVibrate() || legacy.canBypassDnd() ||
+            Build.VERSION.SDK_INT < 30 || legacy.hasUserSetImportance() || legacy.hasUserSetSound()
+        )) return legacy
+        manager.createNotificationChannel(
+            NotificationChannel(id, "작업 결과", NotificationManager.IMPORTANCE_HIGH)
+        )
+        return manager.getNotificationChannel(id)
+    }
+
     private fun openNotificationSettings(): Boolean {
         val details = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
         if (Build.VERSION.SDK_INT >= 26) {
             val manager = getSystemService(NotificationManager::class.java)
+            val channel = taskChannel(manager)
             val blockedChannel = manager.areNotificationsEnabled() &&
-                manager.getNotificationChannel("tasks")?.importance == NotificationManager.IMPORTANCE_NONE
+                channel.importance == NotificationManager.IMPORTANCE_NONE
             val screen = if (blockedChannel) Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS
                 else Settings.ACTION_APP_NOTIFICATION_SETTINGS
             val settings = Intent(screen).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
-            if (blockedChannel) settings.putExtra(Settings.EXTRA_CHANNEL_ID, "tasks")
+            if (blockedChannel) settings.putExtra(Settings.EXTRA_CHANNEL_ID, channel.id)
             if (runCatching { startActivity(settings) }.isSuccess) return true
         }
         return runCatching { startActivity(details) }.isSuccess
@@ -64,9 +85,7 @@ class MainActivity : FlutterActivity() {
         }
         if (Build.VERSION.SDK_INT >= 26) {
             val manager = getSystemService(NotificationManager::class.java)
-            val channel = NotificationChannel("tasks", "작업 완료", NotificationManager.IMPORTANCE_DEFAULT)
-            manager.createNotificationChannel(channel)
-            if (manager.getNotificationChannel(channel.id)?.importance == NotificationManager.IMPORTANCE_NONE) {
+            if (taskChannel(manager).importance == NotificationManager.IMPORTANCE_NONE) {
                 result.success("")
                 return
             }

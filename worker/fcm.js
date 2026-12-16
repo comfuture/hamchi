@@ -56,7 +56,16 @@ export async function sendCompletion(env, vault, id, status, request = fetch) {
               ? "맡겨 주신 작업이 끝났어요."
               : "작업을 마치지 못했어요. 기록을 확인해 주세요.",
         },
-        android: { ttl: "3600s", notification: { tag: id } },
+        android: {
+          ttl: "3600s",
+          priority: "HIGH",
+          notification: {
+            tag: id,
+            channel_id: "task_results",
+            notification_priority: "PRIORITY_HIGH",
+            default_sound: true,
+          },
+        },
       },
     }),
   });

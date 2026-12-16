@@ -67,6 +67,13 @@ test("FCM signs scoped OAuth, isolates recipients, and does not send task conten
     assert.equal(init.redirect, "manual");
     const { message } = JSON.parse(init.body);
     assert.equal(message.fid, fid);
+    assert.equal(message.android.priority, "HIGH");
+    assert.deepEqual(message.android.notification, {
+      tag: "id",
+      channel_id: "task_results",
+      notification_priority: "PRIORITY_HIGH",
+      default_sound: true,
+    });
     assert.deepEqual(message.data, { hamchi_task: "id" });
     assert(!init.body.includes("private result"));
     sent++;
