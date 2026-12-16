@@ -1,4 +1,3 @@
-import { cp } from "node:fs/promises";
 import { fetchDistro } from "unkernel/node";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -10,5 +9,3 @@ if (
   throw Error("Unexpected Alpine image");
 await mkdir(".shell-assets", { recursive: true });
 await writeFile(".shell-assets/alpine.bin", base);
-
-await cp("notify", ".shell-assets/notify", { recursive: true });
