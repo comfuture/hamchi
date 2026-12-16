@@ -255,19 +255,25 @@ class _ChatState extends State<Chat> {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Round(
-                CupertinoIcons.line_horizontal_3,
-                () => scaffold.currentState!.openDrawer(),
-                '메뉴',
-              ),
-              TextButton(
-                onPressed: explore,
-                style: TextButton.styleFrom(
-                  foregroundColor: Colors.white,
-                  backgroundColor: surface,
-                  minimumSize: const Size(72, 42),
+              PlatformSurface(
+                child: Round(
+                  isApple(context)
+                      ? CupertinoIcons.line_horizontal_3
+                      : Icons.menu_rounded,
+                  () => scaffold.currentState!.openDrawer(),
+                  '메뉴',
+                  fill: Colors.transparent,
                 ),
-                child: const Text('둘러보기', style: bold),
+              ),
+              PlatformSurface(
+                child: TextButton(
+                  onPressed: explore,
+                  style: TextButton.styleFrom(
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size(72, 42),
+                  ),
+                  child: const Text('둘러보기', style: bold),
+                ),
               ),
             ],
           ),
@@ -279,10 +285,12 @@ class _ChatState extends State<Chat> {
               const Ham(),
               Transform.translate(
                 offset: const Offset(0, -2),
-                child: Container(
-                  padding: const EdgeInsets.fromLTRB(13, 5, 13, 6),
-                  decoration: pill(bubble),
-                  child: const Text('햄치', style: bold),
+                child: const PlatformSurface(
+                  tint: bubble,
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(13, 5, 13, 6),
+                    child: Text('햄치', style: bold),
+                  ),
                 ),
               ),
             ],
@@ -417,53 +425,72 @@ class _ChatState extends State<Chat> {
       ),
     ),
   );
-  Widget composer() => Container(
-    margin: const EdgeInsets.fromLTRB(16, 8, 16, 10),
-    padding: const EdgeInsets.all(7),
-    decoration: pill(surface, 30),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        Round(CupertinoIcons.plus, tools, '도구', size: 40),
-        Expanded(
-          child: TextField(
-            controller: input,
-            minLines: 1,
-            maxLines: 4,
-            textInputAction: TextInputAction.send,
-            onSubmitted: submit,
-            decoration: const InputDecoration(
-              hintText: '메시지 보내기',
-              isDense: true,
-              contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+  Widget composer() => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+    child: PlatformSurface(
+      radius: 22,
+      child: Padding(
+        padding: const EdgeInsets.all(7),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Round(
+              isApple(context)
+                  ? CupertinoIcons.plus
+                  : Icons.add_circle_outline_rounded,
+              tools,
+              '도구',
+              size: 40,
+              fill: Colors.transparent,
             ),
-          ),
-        ),
-        ValueListenableBuilder(
-          valueListenable: input,
-          builder: (_, v, _) => AnimatedSwitcher(
-            duration: const Duration(milliseconds: 200),
-            child: v.text.trim().isEmpty
-                ? Round(
-                    CupertinoIcons.phone,
-                    busy ? null : () => push(VoiceView(api, add)),
-                    '음성 대화',
-                    key: const ValueKey('phone'),
-                    size: 40,
-                    fill: Colors.white,
-                    ink: bg,
-                  )
-                : Round(
-                    Icons.arrow_upward_rounded,
-                    busy ? null : () => submit(v.text),
-                    '보내기',
-                    key: const ValueKey('send'),
-                    size: 40,
-                    fill: purple,
+            Expanded(
+              child: TextField(
+                controller: input,
+                minLines: 1,
+                maxLines: 4,
+                textInputAction: TextInputAction.send,
+                onSubmitted: submit,
+                decoration: const InputDecoration(
+                  hintText: '메시지 보내기',
+                  isDense: true,
+                  contentPadding: EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 10,
                   ),
-          ),
+                ),
+              ),
+            ),
+            ValueListenableBuilder(
+              valueListenable: input,
+              builder: (_, v, _) => AnimatedSwitcher(
+                duration: const Duration(milliseconds: 200),
+                child: v.text.trim().isEmpty
+                    ? Round(
+                        isApple(context)
+                            ? CupertinoIcons.phone
+                            : Icons.call_rounded,
+                        busy ? null : () => push(VoiceView(api, add)),
+                        '음성 대화',
+                        key: const ValueKey('phone'),
+                        size: 40,
+                        fill: isApple(context) ? Colors.white : lilac,
+                        ink: bg,
+                      )
+                    : Round(
+                        isApple(context)
+                            ? Icons.arrow_upward_rounded
+                            : Icons.send_rounded,
+                        busy ? null : () => submit(v.text),
+                        '보내기',
+                        key: const ValueKey('send'),
+                        size: 40,
+                        fill: purple,
+                      ),
+              ),
+            ),
+          ],
         ),
-      ],
+      ),
     ),
   );
   @override
