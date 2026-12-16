@@ -1,3 +1,4 @@
+import { readResponseEvents } from "./chat-stream.js";
 import { byok } from "./gateway.js";
 
 export const textModel = "gpt-6.1-terra";
@@ -7,15 +8,24 @@ export async function openai(env, endpoint, query) {
   return response.json();
 }
 
-export async function respond(env, input, options = {}) {
-  const result = await openai(env, "responses", {
+export async function respond(env, input, options = {}, emit, mode = "text") {
+  const query = {
     reasoning: { effort: "low" },
     max_output_tokens: 4096,
     ...options,
     input,
     model: textModel,
     store: false,
-  });
+  };
+  let result;
+  if (emit) {
+    const response = await byok(env, "openai", "default", "responses", {
+      ...query,
+      stream: true,
+    });
+    if (!response.ok) throw Error("OpenAI request failed");
+    result = await readResponseEvents(response, mode, emit);
+  } else result = await openai(env, "responses", query);
   if (result.status !== "completed" || !Array.isArray(result.output))
     throw Error("Incomplete response");
   // Terra may send a progress message before the actual structured answer.
@@ -33,9 +43,21 @@ export async function respond(env, input, options = {}) {
   return { text, output: result.output, usage: result.usage };
 }
 
-export function jsonResponse(env, input, effort = "low") {
-  return respond(env, input, {
-    text: { format: { type: "json_object" } },
-    reasoning: { effort },
-  });
+export function jsonResponse(
+  env,
+  input,
+  effort = "low",
+  emit,
+  mode = "answer",
+) {
+  return respond(
+    env,
+    input,
+    {
+      text: { format: { type: "json_object" } },
+      reasoning: { effort },
+    },
+    emit,
+    mode,
+  );
 }

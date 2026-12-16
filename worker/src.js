@@ -1,3 +1,4 @@
+import { streamChat } from "./chat-stream.js";
 import { enroll } from "./integrity.js";
 import { registerDevice } from "./fcm.js";
 import { connection, checkConnection, kinds } from "./connections.js";
@@ -90,10 +91,13 @@ export default {
         return data ? reply(data) : reply({}, 404);
       }
       if (path === "/chat") {
-        const r = await chat(env, body);
-        return reply(
-          r.mode === "job" ? await startJob(env, access, body, r.goal) : r,
-        );
+        const run = async (emit) => {
+          const r = await chat(env, body, emit);
+          return r.mode === "job" ? startJob(env, access, body, r.goal) : r;
+        };
+        return body.stream === true && body.agent === true
+          ? streamChat(run)
+          : reply(await run());
       }
       if (path === "/connections") {
         if (body.op === "save") await vault.save(...connection(body));
