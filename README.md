@@ -2,6 +2,12 @@
 
 Flutter 앱과 Cloudflare Worker 한 개로 구성한 개인 에이전트 초안입니다.
 
+## 스크린샷
+
+| 기본 채팅 | 클라우드 브라우저 |
+| :---: | :---: |
+| <img src="docs/screenshots/chat.png" alt="햄치 아바타와 추천 작업이 보이는 첫 대화 화면" width="300"> | <img src="docs/screenshots/browser.png" alt="위키백과에서 토성의 고리를 검색한 브라우저 화면과 햄치의 요약 답변" width="300"> |
+
 ## 실행
 
 iPhone 시뮬레이터를 켜고 저장소 루트에서 실행합니다. 앱은 기본적으로 배포된 Worker를 사용합니다. 새 환경에서는 `flutter run --dart-define=WORKER=호스트명`으로 바꿀 수 있습니다. 호스트명에 프로토콜이나 경로를 넣지 않습니다.
