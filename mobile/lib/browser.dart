@@ -755,11 +755,12 @@ class _VaultViewState extends State<VaultView> {
                 title: const Text('아이디 입력'),
                 onTap: () => Navigator.pop(ctx, 'username'),
               ),
-              ListTile(
-                title: const Text('비밀번호 입력'),
-                subtitle: const Text('비밀번호 칸에서만 입력돼요.'),
-                onTap: () => Navigator.pop(ctx, 'password'),
-              ),
+              if (item['identifierOnly'] != true)
+                ListTile(
+                  title: const Text('비밀번호 입력'),
+                  subtitle: const Text('비밀번호 칸에서만 입력돼요.'),
+                  onTap: () => Navigator.pop(ctx, 'password'),
+                ),
             ],
           ),
         ),
@@ -857,7 +858,9 @@ class _VaultViewState extends State<VaultView> {
                       : i['purpose'] != null
                       ? '보안 입력 카드에서 사용'
                       : i['kind'] == 'login'
-                      ? '아이디 또는 비밀번호 입력'
+                      ? i['identifierOnly'] == true
+                            ? '계정 입력'
+                            : '아이디 또는 비밀번호 입력'
                       : i['kind'] == 'value'
                       ? '선택한 칸에 입력'
                       : '세션 복원',

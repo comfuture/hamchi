@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'api.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'style.dart';
+part 'provider_form.dart';
 
 const labels = {'login': '사이트 로그인', 'api': 'API', 'mcp': 'MCP'};
 Future<bool> addConnection(
@@ -17,8 +18,7 @@ Future<bool> addConnection(
 }
 
 class _Editor extends StatefulWidget {
-  const _Editor(this.api, this.origin, [this.provider]);
-  final Json? provider;
+  const _Editor(this.api, this.origin);
   final Api api;
   final String? origin;
   @override
@@ -26,12 +26,10 @@ class _Editor extends StatefulWidget {
 }
 
 class _EditorState extends State<_Editor> {
-  late String kind = widget.provider == null ? 'login' : 'api';
+  String kind = 'login';
   bool anonymous = false;
-  late final site = TextEditingController(
-    text: widget.provider?['endpoint'] ?? widget.origin,
-  );
-  late final label = TextEditingController(text: widget.provider?['label']),
+  late final site = TextEditingController(text: widget.origin);
+  final label = TextEditingController(),
       user = TextEditingController(),
       secret = TextEditingController();
   bool saving = false;
@@ -72,7 +70,6 @@ class _EditorState extends State<_Editor> {
         if (!anonymous) 'secret': secret.text,
         if (anonymous) 'anonymous': true,
         if (kind != 'login') 'verify': true,
-        if (widget.provider != null) 'provider': widget.provider!['id'],
         'endpoint': uri.toString(),
       });
       if (mounted) Navigator.pop(context, true);
@@ -118,7 +115,7 @@ class _EditorState extends State<_Editor> {
         child: ListView(
           padding: const EdgeInsets.all(18),
           children: [
-            if (widget.origin == null && widget.provider == null)
+            if (widget.origin == null)
               SegmentedButton<String>(
                 showSelectedIcon: false,
                 segments: [
@@ -142,10 +139,10 @@ class _EditorState extends State<_Editor> {
                   ? '계정 조회용 HTTPS 주소 (GET)'
                   : 'HTTPS MCP 주소',
               site,
-              lock: widget.origin != null || widget.provider != null,
+              lock: widget.origin != null,
             ),
             if (kind == 'login') field('아이디 또는 이메일', user),
-            if (kind != 'login' && widget.provider == null)
+            if (kind != 'login')
               SwitchListTile.adaptive(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('인증 없이 연결'),
@@ -275,90 +272,7 @@ class _ConnectorsState extends State<Connectors> {
   }
 
   Future<void> details(Json p) async {
-    final web = Uri.parse(p['web']);
-    final choice = await showModalBottomSheet<String>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (sheet) => SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  brand(p),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Text(
-                      p['label'],
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              Text(p['detail'], style: bold),
-              const SizedBox(height: 10),
-              Text(
-                '클라우드 브라우저에서 ${web.host} 사이트를 열어요. 로그인 화면에서 주소를 확인하고 햄치의 보안 입력창에 계정을 저장하면 연결돼요.',
-                style: const TextStyle(color: muted, height: 1.55),
-              ),
-              const SizedBox(height: 18),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: () => Navigator.pop(sheet, 'web'),
-                  icon: const Icon(Icons.language),
-                  label: const Text('웹에서 로그인'),
-                ),
-              ),
-              if (p['endpoint'] != null) ...[
-                const Divider(height: 32),
-                Text('${p['token']} · Bearer', style: bold),
-                const SizedBox(height: 6),
-                Text(
-                  '기존 액세스 토큰으로 ${Uri.parse(p['endpoint']).host}에서 계정을 확인해요.',
-                  style: const TextStyle(color: muted),
-                ),
-                TextButton.icon(
-                  onPressed: () async {
-                    if (!await launchUrl(
-                          Uri.parse(p['help']),
-                          mode: LaunchMode.externalApplication,
-                        ) &&
-                        sheet.mounted) {
-                      toast(sheet, '주소를 열 수 없어요.');
-                    }
-                  },
-                  icon: const Icon(Icons.open_in_new, size: 16),
-                  label: const Text('발급 안내'),
-                ),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton(
-                    onPressed: () => Navigator.pop(sheet, 'api'),
-                    child: const Text('토큰으로 연결'),
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-    if (!mounted || choice == null) return;
-    if (choice == 'web') {
-      await widget.open(p['web']);
-    } else {
-      await Navigator.push<bool>(
-        context,
-        MaterialPageRoute(builder: (_) => _Editor(widget.api, null, p)),
-      );
-    }
-    if (mounted) await load();
+    if (await showProviderForm(context, widget.api, p) && mounted) await load();
   }
 
   Widget brand(Json p) {

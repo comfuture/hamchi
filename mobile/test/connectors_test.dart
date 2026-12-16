@@ -14,6 +14,9 @@ class _Api extends Fake implements Api {
       'providers': [
         {
           'id': 'naver',
+          'methods': [
+            {'id': 'id', 'label': '네이버 아이디', 'password': true},
+          ],
           'category': '생활',
           'label': '네이버',
           'detail': '메일과 카페',
@@ -24,6 +27,20 @@ class _Api extends Fake implements Api {
         },
         {
           'id': 'korail',
+          'methods': [
+            {
+              'id': 'member',
+              'format': 'number',
+              'label': '회원번호',
+              'password': true,
+            },
+            {
+              'id': 'email',
+              'format': 'email',
+              'label': '이메일',
+              'password': true,
+            },
+          ],
           'category': '교통',
           'label': '코레일',
           'detail': '기차',
@@ -35,30 +52,51 @@ class _Api extends Fake implements Api {
 }
 
 void main() {
-  testWidgets('web opens the chosen service without registering a visit', (
-    tester,
-  ) async {
-    final api = _Api();
-    String? url;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Connectors(api, (v) async {
-          url = v;
-        }),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('교통'));
-    await tester.pumpAndSettle();
-    expect(find.text('네이버'), findsNothing);
-    await tester.tap(find.text('코레일'));
-    await tester.pumpAndSettle();
-    expect(find.text('토큰으로 연결'), findsNothing);
-    await tester.tap(find.text('웹에서 로그인'));
-    await tester.pumpAndSettle();
-    expect(url, 'https://www.korail.com/');
-    expect(api.calls.every((r) => r['op'] == 'list'), isTrue);
-  });
+  testWidgets(
+    'selecting a provider goes directly to a Vault form, never a browser',
+    (tester) async {
+      final api = _Api();
+      String? url;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Connectors(api, (v) async {
+            url = v;
+          }),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('교통'));
+      await tester.pumpAndSettle();
+      expect(find.text('네이버'), findsNothing);
+      await tester.tap(find.text('코레일'));
+      await tester.pumpAndSettle();
+      expect(find.text('웹에서 로그인'), findsNothing);
+      final inputs = find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byType(TextField),
+      );
+      expect(inputs, findsNWidgets(2));
+      await tester.enterText(inputs.first, '12345678');
+      await tester.enterText(inputs.last, 'discard');
+      await tester.tap(find.text('이메일'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(inputs.last).controller!.text, isEmpty);
+      expect(tester.widget<TextField>(inputs.last).obscureText, isTrue);
+      await tester.enterText(inputs.first, 'test@example.org');
+      await tester.enterText(inputs.last, 'test-only');
+      await tester.tap(find.text('Cloud Vault에 저장'));
+      await tester.pumpAndSettle();
+      expect(url, isNull);
+      expect(api.calls[1], {
+        'op': 'save',
+        'kind': 'login',
+        'provider': 'korail',
+        'method': 'email',
+        'username': 'test@example.org',
+        'secret': 'test-only',
+      });
+    },
+  );
   testWidgets('preset pins profile URL and masks the bearer', (tester) async {
     final api = _Api();
     await tester.pumpWidget(MaterialApp(home: Connectors(api, (_) async {})));
@@ -66,12 +104,12 @@ void main() {
     await tester.enterText(find.byType(TextField), 'naver');
     await tester.pumpAndSettle();
     expect(find.text('코레일'), findsNothing);
-    for (final label in ['네이버', '토큰으로 연결']) {
+    for (final label in ['네이버', '액세스 토큰']) {
       await tester.tap(find.text(label));
       await tester.pumpAndSettle();
     }
     final fields = find.byType(TextField);
-    expect(tester.widget<TextField>(fields.at(1)).readOnly, isTrue);
+    expect(find.text('openapi.naver.com'), findsOneWidget);
     expect(tester.widget<TextField>(fields.last).obscureText, isTrue);
     await tester.enterText(fields.last, 'test-only');
     await tester.tap(find.text('확인 후 연결'));
