@@ -11,6 +11,7 @@ import 'browser.dart';
 import 'discover.dart';
 import 'connections.dart';
 import 'call_screen.dart';
+import 'call_tools.dart';
 import 'call_history.dart';
 import 'settings.dart';
 import 'shell.dart';
@@ -129,9 +130,16 @@ class _ChatState extends State<Chat> {
     });
   }
 
+  void trackJob(String id) {
+    if (!mounted) return;
+    jobs.track(id);
+    unawaited(notifications?.sync(newTask: true));
+    append({'job': id, 'time': DateTime.now().millisecondsSinceEpoch});
+  }
+
   Future<void> openCall() async {
     final session = CallSession();
-    await push(VoiceView(api, session));
+    await push(VoiceView(api, session, CallTools(api, shells, jobs, trackJob)));
     session.finish();
     if (!session.connected || !mounted) return;
     try {
@@ -170,9 +178,7 @@ class _ChatState extends State<Chat> {
       if (!mounted) return;
       if (res['job'] case final String id) {
         messages.last.remove('turn');
-        jobs.track(id);
-        unawaited(notifications?.sync(newTask: true));
-        append({'job': id, 'time': DateTime.now().millisecondsSinceEpoch});
+        trackJob(id);
         return;
       }
       if (res['task'] != null) {

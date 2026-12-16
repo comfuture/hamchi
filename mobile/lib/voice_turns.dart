@@ -18,6 +18,17 @@ class VoiceTurns {
   String? _response, _playing;
   bool _requested = false;
   bool _needsReply = false;
+  int turn = 0;
+  bool _report = false;
+
+  // A late tool result may inform the conversation, but must never interrupt
+  // a newer question or the audio that is still playing.
+  List<Json> report(int started, List<Json> outputs) {
+    if (outputs.isEmpty) return [];
+    if (turn == started) _report = true;
+    return [...outputs, ..._next()];
+  }
+
   bool get speaking => _playing != null || _response != null || _requested;
   bool get listening => _pending.isNotEmpty;
 
@@ -46,6 +57,8 @@ class VoiceTurns {
           ignored.add(id);
           commands.add({'type': 'conversation.item.delete', 'item_id': id});
         } else {
+          turn++;
+          _report = false;
           _needsReply = true;
         }
       case 'response.created':
@@ -63,6 +76,21 @@ class VoiceTurns {
       case 'error':
         _requested = false;
         return [];
+    }
+    return [...commands, ..._next()];
+  }
+
+  List<Json> _next() {
+    final commands = <Json>[];
+    if (_report && !listening && !speaking) {
+      _report = false;
+      _requested = true;
+      return [
+        {
+          'type': 'response.create',
+          'response': {'tool_choice': 'none'},
+        },
+      ];
     }
     // Transcriptions can arrive out of order. Respond once after every
     // currently committed utterance has been classified.

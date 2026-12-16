@@ -6,9 +6,19 @@ import 'api.dart';
 import 'call_history.dart';
 import 'call_cues.dart';
 import 'voice_turns.dart';
+import 'voice_functions.dart';
 
 class Call {
-  Call(this.api, this.status, this.session);
+  Call(this.api, this.status, this.session, {VoiceExecutor? execute})
+    : functions = execute == null ? null : VoiceFunctions(execute);
+  final VoiceFunctions? functions;
+  Future<void> _tools(Json response) async {
+    final turn = turns.turn;
+    final outputs = await functions!.run(response);
+    if (closed || outputs.isEmpty) return;
+    await _send(turns.report(turn, outputs));
+  }
+
   final Api api;
   final void Function(String) status;
   final CallSession session;
@@ -128,6 +138,16 @@ class Call {
           if (!manualTurns || !turns.speaking) status('듣고 있어요');
           break;
         case 'response.done':
+          if (functions != null &&
+              manualTurns &&
+              event['response']['status'] == 'completed' &&
+              (event['response']['output'] as List).any(
+                (m) => m['type'] == 'function_call',
+              )) {
+            status('도구를 사용하는 중');
+            unawaited(_tools(event['response']));
+            break;
+          }
           if (manualTurns && !turns.speaking && !turns.listening) {
             status('듣고 있어요');
           }
@@ -150,6 +170,7 @@ class Call {
     if (closed) return;
     final key = await api.post('/voice', {
       'turnPolicy': 'transcript-v1',
+      if (functions != null) 'tools': 'agent-v1',
       'voice': api.memory.voice,
       'instructions': api.memory.instructions,
     });

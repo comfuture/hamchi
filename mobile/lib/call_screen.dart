@@ -8,14 +8,16 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'api.dart';
 import 'voice.dart';
 import 'call_history.dart';
+import 'call_tools.dart';
 import 'style.dart';
 
 enum Output { phone, speaker, bluetooth }
 
 class VoiceView extends StatefulWidget {
-  const VoiceView(this.api, this.session, {super.key});
+  const VoiceView(this.api, this.session, this.tools, {super.key});
   final Api api;
   final CallSession session;
+  final CallTools tools;
   @override
   State<VoiceView> createState() => _VoiceViewState();
 }
@@ -26,7 +28,12 @@ class _VoiceViewState extends State<VoiceView> {
   Output output = Output.phone;
   Stopwatch get elapsed => widget.session.elapsed;
   Timer? clock;
-  late final Call call = Call(widget.api, update, widget.session);
+  late final Call call = Call(
+    widget.api,
+    update,
+    widget.session,
+    execute: widget.tools.execute,
+  );
   void update(String s) {
     if (!mounted) return;
     if (elapsed.isRunning && clock == null && !call.closed) {
@@ -44,6 +51,7 @@ class _VoiceViewState extends State<VoiceView> {
   @override
   void initState() {
     super.initState();
+    widget.tools.addListener(_changed);
     call.start().catchError((e) {
       if (call.closed) return;
       call.close();
@@ -57,8 +65,14 @@ class _VoiceViewState extends State<VoiceView> {
     });
   }
 
+  void _changed() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    widget.tools.removeListener(_changed);
+    widget.tools.dispose();
     clock?.cancel();
     call.close();
     super.dispose();
@@ -141,6 +155,7 @@ class _VoiceViewState extends State<VoiceView> {
 
   @override
   Widget build(BuildContext context) => CallScreen(
+    overlay: widget.tools.active == null ? null : CallToolPanel(widget.tools),
     seconds: elapsed.elapsed.inSeconds,
     status: status,
     muted: muted,
@@ -161,6 +176,7 @@ class _VoiceViewState extends State<VoiceView> {
 class CallScreen extends StatelessWidget {
   const CallScreen({
     super.key,
+    this.overlay,
     required this.seconds,
     required this.status,
     required this.muted,
@@ -169,6 +185,7 @@ class CallScreen extends StatelessWidget {
     required this.onRoute,
     required this.onEnd,
   });
+  final Widget? overlay;
   final int seconds;
   final String status;
   final bool muted;
@@ -203,7 +220,8 @@ class CallScreen extends StatelessWidget {
         child: SafeArea(
           child: LayoutBuilder(
             builder: (_, box) {
-              final small = box.maxHeight < 640;
+              final small = box.maxHeight < 640 || overlay != null;
+              final compact = overlay != null && box.maxHeight < 660;
               final d = small ? 60.0 : 74.0;
               Widget button(
                 IconData icon,
@@ -260,9 +278,17 @@ class CallScreen extends StatelessWidget {
 
               return SingleChildScrollView(
                 child: SizedBox(
-                  height: math.max(505, box.maxHeight),
+                  height: math.max(
+                    overlay == null
+                        ? 505
+                        : compact
+                        ? 525
+                        : 650,
+                    box.maxHeight,
+                  ),
                   child: Column(
                     children: [
+                      ?overlay,
                       const Spacer(flex: 2),
                       Text(
                         '햄치',
@@ -282,41 +308,42 @@ class CallScreen extends StatelessWidget {
                         ),
                       ),
                       const Spacer(flex: 2),
-                      Stack(
-                        alignment: Alignment.center,
-                        children: [
-                          Loop(
-                            ms: 2700,
-                            (t) => Container(
-                              width: small ? 140 : 202,
-                              height: small ? 140 : 202,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: Colors.white.withValues(alpha: .045),
-                                border: Border.all(
-                                  color: Colors.white.withValues(
-                                    alpha: .07 + .04 * math.sin(t * 6.28),
+                      if (!compact)
+                        Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            Loop(
+                              ms: 2700,
+                              (t) => Container(
+                                width: small ? 140 : 202,
+                                height: small ? 140 : 202,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: Colors.white.withValues(alpha: .045),
+                                  border: Border.all(
+                                    color: Colors.white.withValues(
+                                      alpha: .07 + .04 * math.sin(t * 6.28),
+                                    ),
                                   ),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: lilac.withValues(alpha: .13),
+                                      blurRadius: 32 + 12 * math.sin(t * 6.28),
+                                    ),
+                                  ],
                                 ),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: lilac.withValues(alpha: .13),
-                                    blurRadius: 32 + 12 * math.sin(t * 6.28),
-                                  ),
-                                ],
                               ),
                             ),
-                          ),
-                          Container(
-                            padding: const EdgeInsets.all(10),
-                            decoration: const BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: Colors.white10,
+                            Container(
+                              padding: const EdgeInsets.all(10),
+                              decoration: const BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: Colors.white10,
+                              ),
+                              child: Ham(size: small ? 100 : 152),
                             ),
-                            child: Ham(size: small ? 100 : 152),
-                          ),
-                        ],
-                      ),
+                          ],
+                        ),
                       const SizedBox(height: 20),
                       Row(
                         mainAxisAlignment: MainAxisAlignment.center,

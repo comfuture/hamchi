@@ -7,6 +7,7 @@ import 'api.dart';
 import 'style.dart';
 
 class ShellSession {
+  final connected = Completer<void>();
   final terminal = Terminal(maxLines: 1500);
   final int number;
   final VoidCallback changed;
@@ -37,6 +38,7 @@ class ShellSession {
         final msg = jsonDecode(data);
         if (msg['ready'] == true) {
           ready = true;
+          if (!connected.isCompleted) connected.complete();
           send({'cols': terminal.viewWidth, 'rows': terminal.viewHeight});
           status = '연결됨';
           changed();
@@ -59,6 +61,7 @@ class ShellSession {
   void close([String reason = '종료됨']) {
     if (ended) return;
     ended = true;
+    if (!connected.isCompleted) connected.complete();
     ready = false;
     status = reason;
     _socket?.close();
