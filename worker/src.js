@@ -1,3 +1,4 @@
+import { managePush, webApp } from "./webpush.js";
 import { connection, checkConnection, kinds } from "./connections.js";
 import { browse } from "./browser.js";
 import { chat, voice, extractMemory } from "./ai.js";
@@ -16,11 +17,13 @@ const limits = {
   "/vault": 400,
   "/chat": 150,
   "/voice": 8,
+  "/notifications": 200,
   "/memory": 48,
 };
 export default {
   async fetch(req, env, ctx) {
     const path = new URL(req.url).pathname;
+    if (path.startsWith("/notify/")) return webApp(req, env);
     if (!Object.hasOwn(limits, path)) return reply({}, 404);
     const socket = path === "/browse" || path === "/shell";
     if (
@@ -47,6 +50,8 @@ export default {
       if (socket) return browse(env, vault, ctx);
       if (raw.length > 48000) return reply({}, 413);
       const body = JSON.parse(raw);
+      if (path === "/notifications")
+        return reply(await managePush(env, access, body));
       if (path === "/voice") return reply(await voice(env, body));
       if (path === "/memory") return reply(await extractMemory(env, body));
       if (path === "/tasks") {

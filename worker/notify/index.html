@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#101115" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <link rel="apple-touch-icon" href="./hamchi.png" />
+    <link rel="icon" href="./hamchi.png" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="stylesheet" href="./style.css" />
+    <title>햄치 알림</title>
+  </head>
+  <body>
+    <main>
+      <img src="./hamchi.png" width="92" height="92" alt="" />
+      <h1>햄치 알림</h1>
+      <p id="lead">작업이 끝나면 알려드릴게요.</p>
+      <section id="done" hidden><a id="open">햄치에서 작업 보기</a></section>
+      <section id="install" hidden>
+        <h2>홈 화면에 추가해 주세요</h2>
+        <p>
+          Safari 공유 메뉴에서 ‘홈 화면에 추가’를 선택하고 웹 앱으로 열어
+          주세요. 홈 화면에서 햄치 알림을 실행하면 연결할 수 있어요.
+        </p>
+      </section>
+      <section id="pair" hidden>
+        <label for="code">앱 연결 코드</label>
+        <p>햄치의 설정 → 작업 완료 알림에서 코드를 복사해 붙여 넣어 주세요.</p>
+        <input
+          id="code"
+          spellcheck="false"
+          autocomplete="off"
+          autocapitalize="off"
+          placeholder="일회용 코드"
+          maxlength="32"
+        />
+        <button id="subscribe">알림 연결하기</button>
+      </section>
+      <p id="status" role="status"></p>
+      <button hidden id="reset">연결 코드 다시 입력</button>
+      <footer>잠금 화면에는 작업 내용이 표시되지 않아요.</footer>
+    </main>
+    <script src="./client.js"></script>
+  </body>
+</html>

@@ -156,6 +156,69 @@ export class Vault extends DurableObject {
     const rows = await this.ctx.storage.list({ prefix: "task:" });
     return [...rows.values()].sort((a, b) => b.time - a.time);
   }
+  async issueCode(code, owner) {
+    await this.ctx.storage.transaction(async (tx) => {
+      const rows = ((await tx.get("codes")) || []).filter(
+        (x) => x.expires > Date.now() && x.owner !== owner,
+      );
+      rows.push({ code, owner, expires: Date.now() + 600000 });
+      await tx.put("codes", rows);
+    });
+  }
+  async claimCode(code) {
+    return this.ctx.storage.transaction(async (tx) => {
+      const rows = (await tx.get("codes")) || [];
+      const match = rows.find((x) => x.code === code && x.expires > Date.now());
+      if (!match) return null;
+      await tx.put(
+        "codes",
+        rows.filter((x) => x !== match),
+      );
+      return match.owner;
+    });
+  }
+  async pendingPush(hash) {
+    await this.ctx.storage.put("pending-push", hash);
+  }
+  async subscribePush(code, subscription) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const version = crypto.randomUUID();
+    const cipher = await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv, additionalData: utf.encode("webpush:" + version) },
+      await this.key(),
+      utf.encode(JSON.stringify(subscription)),
+    );
+    return this.ctx.storage.transaction(async (tx) => {
+      if ((await tx.get("pending-push")) !== code) return false;
+      await tx.delete("pending-push");
+      await tx.put("webpush", { iv, cipher, version });
+      return true;
+    });
+  }
+  async readPush() {
+    const row = await this.ctx.storage.get("webpush");
+    if (!row) return null;
+    const plain = await crypto.subtle.decrypt(
+      {
+        name: "AES-GCM",
+        iv: row.iv,
+        additionalData: utf.encode("webpush:" + row.version),
+      },
+      await this.key(),
+      row.cipher,
+    );
+    return {
+      subscription: JSON.parse(new TextDecoder().decode(plain)),
+      version: row.version,
+    };
+  }
+  async disablePush(version) {
+    return this.ctx.storage.transaction(async (tx) => {
+      if (version && (await tx.get("webpush"))?.version !== version) return;
+      if (!version) await tx.delete("pending-push");
+      await tx.delete("webpush");
+    });
+  }
   async allow(action, limit) {
     const today = new Date().toISOString().slice(0, 10);
     const k = "usage:" + action;

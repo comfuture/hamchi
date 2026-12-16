@@ -1,3 +1,4 @@
+import { sendNotification } from "./webpush.js";
 import { WorkflowEntrypoint } from "cloudflare:workers";
 import { decide, maxSteps } from "./planner.js";
 import { readPublicPage } from "./browser.js";
@@ -78,6 +79,23 @@ export class AgentJob extends WorkflowEntrypoint {
   async run(event, step) {
     const { owner, id } = event.payload;
     const vault = () => this.env.VAULT.getByName(owner);
+    const notify = async (status) => {
+      try {
+        await step.do(
+          "notify-" + status,
+          {
+            retries: { limit: 2, delay: "10 seconds", backoff: "exponential" },
+            timeout: "25 seconds",
+          },
+          async () => {
+            if ((await vault().taskStatus(id))?.status !== status) return false;
+            return sendNotification(this.env, vault(), id, status);
+          },
+        );
+      } catch {
+        /* Delivery failures must not change the task result. */
+      }
+    };
     try {
       for (let i = 0; i <= maxSteps; i++) {
         const n = i * 2 + 1;
@@ -105,7 +123,11 @@ export class AgentJob extends WorkflowEntrypoint {
             return a.tool;
           },
         );
-        if (!plannedTool || plannedTool === "finish") return;
+        if (!plannedTool) return;
+        if (plannedTool === "finish") {
+          await notify("complete");
+          return;
+        }
         for (let attempt = 0; attempt < 12; attempt++) {
           const state = await step.do(
             "tool-" + i + "-" + attempt,
@@ -159,6 +181,7 @@ export class AgentJob extends WorkflowEntrypoint {
           "failed",
         ),
       );
+      await notify("failed");
       throw e;
     }
   }
