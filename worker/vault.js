@@ -184,9 +184,22 @@ export class Vault extends DurableObject {
   async taskStatus(id) {
     return (await this.ctx.storage.get("task:" + id)) ?? null;
   }
-  async taskIndex() {
+  async taskIndex(awaiting = []) {
     const rows = await this.ctx.storage.list({ prefix: "task:" });
-    return [...rows.values()].sort((a, b) => b.time - a.time);
+    const items = [...rows.values()]
+      .sort((a, b) => b.time - a.time)
+      .slice(0, 100);
+    // Only read the last encrypted event for requested tasks in this installation.
+    const wanted = new Set(awaiting);
+    await Promise.all(
+      items.map(async (item) => {
+        if (item.status !== "complete" || !wanted.has(item.id)) return;
+        const log = await this.task(item.id, item.seq - 1);
+        const answer = log?.entries[0];
+        if (answer?.kind === "answer") item.answer = answer.message;
+      }),
+    );
+    return items;
   }
   async setMessagingId(fid) {
     const iv = crypto.getRandomValues(new Uint8Array(12));

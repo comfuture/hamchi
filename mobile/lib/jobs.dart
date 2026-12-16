@@ -22,7 +22,9 @@ String _clock(int time) {
 
 // One shared status poll for the chat and archive, regardless of the row count.
 class JobBoard extends ChangeNotifier {
-  JobBoard(this.api);
+  JobBoard(this.api, {this.awaiting, this.onAnswers});
+  final List<String> Function()? awaiting;
+  final ValueChanged<Map<String, String>>? onAnswers;
   final Api api;
   final items = <String, Json>{};
   Timer? _timer;
@@ -33,10 +35,23 @@ class JobBoard extends ChangeNotifier {
     _timer?.cancel();
     _loading = true;
     try {
-      final r = await api.post('/tasks', {'op': 'list'});
+      final pending = awaiting?.call() ?? const <String>[];
+      final r = await api.post('/tasks', {
+        'op': 'list',
+        if (pending.isNotEmpty) 'awaiting': pending,
+      });
+      if (_disposed) return;
+      final answers = <String, String>{};
       for (final row in r['items']) {
-        items[row['id']] = row;
+        final id = row['id'] as String;
+        items[id] = row;
+        if (row['status'] == 'complete' &&
+            pending.contains(id) &&
+            row['answer'] is String) {
+          answers[id] = row['answer'];
+        }
       }
+      if (answers.isNotEmpty) onAnswers?.call(answers);
       offline = false;
     } catch (_) {
       offline = true;
@@ -292,7 +307,7 @@ class _JobDetailsState extends State<JobDetails> {
               if (data != null)
                 Center(
                   child: Text(
-                    '${_clock(data!['time'])} 시작  ·  도구 ${entries.where((e) => e['kind'] == 'tool').length}회',
+                    '${_clock(data!['time'])} 시작  ·  도구 ${data!['count'] ?? 0}회',
                     style: const TextStyle(color: muted, fontSize: 13),
                   ),
                 ),
@@ -340,7 +355,10 @@ class JobStep extends StatelessWidget {
   final bool active;
   @override
   Widget build(BuildContext context) {
-    final name = toolLabels[event['tool']] ?? '도구';
+    final extra = event['parallel'] as List? ?? const [];
+    final name = extra.isNotEmpty
+        ? '병렬 검색 ${extra.length + 1}건'
+        : toolLabels[event['tool']] ?? '도구';
     final waiting = result == null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -401,7 +419,7 @@ class JobStep extends StatelessWidget {
             children: [
               const Divider(color: Colors.white12),
               SelectableText(
-                event['input'],
+                [event['input'], for (final q in extra) q['input']].join('\n'),
                 style: const TextStyle(color: lilac, fontSize: 13),
               ),
               const SizedBox(height: 8),

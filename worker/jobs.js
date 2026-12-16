@@ -34,7 +34,9 @@ export async function startJob(env, { owner, vault }, body, goal) {
 export async function jobRequest(env, access, body) {
   const { vault } = access;
   if (body.op === "list") {
-    const items = await vault.taskIndex();
+    const items = await vault.taskIndex(
+      Array.isArray(body.awaiting) ? body.awaiting.slice(0, 80) : [],
+    );
     return { items: items.slice(0, 100) };
   }
   if (body.op === "start") return startJob(env, access, body);

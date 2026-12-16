@@ -68,7 +68,33 @@ class _ChatState extends State<Chat> {
   bool busy = false;
   late final browsers = BrowserTabs(api);
   final shells = ShellHub();
-  late final jobs = JobBoard(api);
+  late final jobs = JobBoard(
+    api,
+    awaiting: pendingJobs,
+    onAnswers: receiveAnswers,
+  );
+  late final AppLifecycleListener lifecycle;
+  List<String> pendingJobs() => [
+    for (final m in messages)
+      if (m['job'] is String &&
+          m['answer'] == null &&
+          !const {
+            'failed',
+            'cancelled',
+          }.contains(jobs.items[m['job']]?['status']))
+        m['job'] as String,
+  ];
+
+  void receiveAnswers(Map<String, String> answers) {
+    if (!mounted) return;
+    setState(() {
+      for (final m in messages) {
+        final answer = answers[m['job']];
+        if (answer != null) m['answer'] ??= answer;
+      }
+    });
+    api.prefs.setString('chat', jsonEncode(messages));
+  }
 
   TaskNotifications? notifications;
   @override
@@ -92,11 +118,17 @@ class _ChatState extends State<Chat> {
       });
       unawaited(notifications!.start());
     }
+    lifecycle = AppLifecycleListener(
+      onResume: () {
+        if (pendingJobs().isNotEmpty) jobs.refresh();
+      },
+    );
     if (messages.any((m) => m['job'] != null)) jobs.refresh();
   }
 
   @override
   void dispose() {
+    lifecycle.dispose();
     notifications?.dispose();
     jobs.dispose();
     shells.dispose();
@@ -140,9 +172,9 @@ class _ChatState extends State<Chat> {
 
   void trackJob(String id) {
     if (!mounted) return;
-    jobs.track(id);
     unawaited(notifications?.sync(newTask: true));
     append({'job': id, 'time': DateTime.now().millisecondsSinceEpoch});
+    jobs.track(id);
   }
 
   Future<void> openCall() async {
@@ -613,6 +645,11 @@ class _ChatState extends State<Chat> {
                                   ),
                             key: ValueKey(i),
                           ),
+                          if (m['job'] != null && m['answer'] is String)
+                            Arrive(
+                              message(context, m['answer'], false),
+                              key: ValueKey('answer-${m['job']}'),
+                            ),
                           if (m['sources'] != null)
                             Padding(
                               padding: const EdgeInsets.only(top: 9),
