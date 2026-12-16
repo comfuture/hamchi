@@ -66,7 +66,7 @@ export async function voice(env, body = {}) {
   if (!response.ok || !data.value) throw Error("voice");
   return { value: data.value, expires_at: data.expires_at };
 }
-const routing = `먼저 사용자가 원하는 결과, 필요한 정보와 행동을 판단해. 아래 세 경로 중 가장 간단하고 충분한 방법을 선택해.
+const routing = `먼저 사용자가 원하는 결과, 필요한 정보와 행동을 판단해. 아래 경로 중 가장 간단하고 충분한 방법을 선택해.
 1. 변하지 않는 개념 설명, 대화, 계산, 창작, 주어진 글 요약은 도구 없이 바로 답해. 목적어나 조건이 없으면 짧게 되물어.
 2. "검색해줘", 최신 정보, 사실 검증, 출처, 여러 사이트 비교에는 public_search로 웹 자료를 찾아. 특정 출처를 지정하면 검색 질문에 반영해. 임의로 위키백과를 선택하지 마.
 3. 실제 화면을 보거나 직접 조작, 링크 열기, 특정 사이트 내부에서 검색하는 요청은 browse. 사용자가 위키백과, GitHub, npm 내부 검색을 명시하면 해당 사이트 검색 폼을 선택해. 다른 사이트를 열 때는 완전한 공개 HTTPS 주소를 써. 단순한 정보 수집은 public_search가 우선이야.
@@ -149,7 +149,27 @@ export async function search(env, query, body = {}) {
   if (!text.trim()) throw Error("No search result");
   return { mode: "search", text, sources: [...sources.values()].slice(0, 6) };
 }
+function explicitJob(messages) {
+  const text = String(messages.at(-1)?.content || "");
+  const shell = /(?:셸|쉘|터미널|shell|terminal)/i.test(text);
+  const run = /(?:실행|계산|명령|돌려|검증|확인해|run |execute )/i.test(text);
+  const background =
+    /(?:백그라운드|장기)\s*(?:작업으로|로|에서)|in the background|^\/task\s/i.test(
+      text,
+    );
+  return (
+    background ||
+    (shell &&
+      run &&
+      /(?:셸|쉘|터미널)(?:로|에서|을|\s*명령)|(?:run|execute).*(?:shell|terminal)/i.test(
+        text,
+      ))
+  );
+}
 export async function chat(env, body) {
+  if (body.agent === true && !body.observation && explicitJob(body.messages))
+    return { mode: "job", goal: body.messages.at(-1).content.slice(0, 2800) };
+
   const messages = [
     {
       role: "system",
@@ -176,7 +196,7 @@ export async function chat(env, body) {
           },
         ]
       : []),
-    ...body.messages.slice(-10).map((m) => ({
+    ...body.messages.slice(-16).map((m) => ({
       role: m.role === "assistant" ? "assistant" : "user",
       content: String(m.content).slice(0, 2800),
     })),
@@ -194,13 +214,26 @@ export async function chat(env, body) {
         content: JSON.stringify(String(body.observation).slice(0, 5000)),
       },
     );
-  else input.tools = tools;
+  else if (body.agent === true) {
+    messages[0].content +=
+      "\n여러 도구를 순서대로 사용하거나 여러 사이트를 확인해 검증/가공하는 긴 요청, 셸 실행, 백그라운드 요청은 background_task로 분리해. 한 번의 검색이나 페이지 방문은 기존 도구로 충분해. 셸은 외부 네트워크가 없는 일회용 Alpine이야.";
+    input.tools = [
+      ...tools,
+      tool(
+        "background_task",
+        "백그라운드에서 여러 단계를 수행할 독립 작업. 사용자의 공개 요청에 필요한 목표만 적어.",
+        { query: { type: "string" } },
+      ),
+    ];
+  } else input.tools = tools;
   const result = await env.AI.run(model, input, { gateway });
   const msg = result.choices[0].message;
   const action = msg.tool_calls?.[0]?.function;
   if (action && !body.observation) {
     const { site, query } = JSON.parse(action.arguments);
     if (typeof query !== "string" || !query.trim()) throw Error("Bad query");
+    if (action.name === "background_task" && body.agent === true)
+      return { mode: "job", goal: query.slice(0, 2800) };
     if (action.name === "public_search") {
       try {
         return await search(env, query.slice(0, 800), body);

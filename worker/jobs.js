@@ -1,0 +1,158 @@
+import { WorkflowEntrypoint } from "cloudflare:workers";
+import { decide, maxSteps } from "./planner.js";
+import { readPublicPage } from "./browser.js";
+import { search } from "./ai.js";
+
+export async function startJob(env, { owner, vault }, body, goal) {
+  const user = body.messages?.at(-1);
+  if (user?.role !== "user" || !user.content?.trim())
+    throw Error("missing request");
+  if (!(await vault.allow("new_job", 10))) throw Error("daily limit");
+  const id = crypto.randomUUID();
+  const message = user.content.slice(0, 2800);
+  await vault.taskEvent(id, 0, {
+    kind: "user",
+    message,
+    goal: goal || message,
+    instructions: String(body.instructions || "").slice(0, 1200),
+  });
+  try {
+    await env.JOBS.create({ id, params: { owner, id } });
+  } catch {
+    await vault.taskEvent(
+      id,
+      999,
+      { kind: "error", message: "작업을 시작하지 못했어요." },
+      "failed",
+    );
+  }
+  return { mode: "job", job: id };
+}
+
+export async function jobRequest(env, access, body) {
+  const { vault } = access;
+  if (body.op === "list") {
+    const items = await vault.taskIndex();
+    return { items: items.slice(0, 100) };
+  }
+  if (body.op === "start") return startJob(env, access, body);
+  const id = body.id;
+  if (!/^[a-f0-9-]{36}$/.test(id) || !(await vault.taskStatus(id))) return null;
+  if (body.op === "cancel") {
+    if (
+      await vault.taskEvent(
+        id,
+        999,
+        { kind: "stop", message: "사용자가 중단했어요." },
+        "cancelled",
+      )
+    ) {
+      const instance = await env.JOBS.get(id);
+      await instance.terminate().catch(() => {});
+    }
+  } else if (body.op === "status") return vault.taskStatus(id);
+  else if (body.op !== "get") return null;
+  const data = await vault.task(id);
+  return {
+    ...data,
+    entries: data.entries.map(({ instructions, goal, ...entry }) => entry),
+  };
+}
+
+async function execute(env, owner, action) {
+  const { tool, input } = action;
+  if (tool === "shell") return env.SHELLS.getByName(owner).command(input);
+  const limit = tool === "browser" ? ["/browse", 35] : ["/chat", 150];
+  if (!(await env.VAULT.getByName("budget").allow(...limit)))
+    return { failed: true, output: "도구 일일 한도에 도달했어요." };
+  if (tool === "browser") return readPublicPage(env, input);
+  const result = await search(env, input.slice(0, 800));
+  return {
+    output: [result.text, ...result.sources.map((s) => s.url)]
+      .join("\n")
+      .slice(0, 4000),
+  };
+}
+
+export class AgentJob extends WorkflowEntrypoint {
+  async run(event, step) {
+    const { owner, id } = event.payload;
+    const vault = () => this.env.VAULT.getByName(owner);
+    try {
+      for (let i = 0; i <= maxSteps; i++) {
+        const n = i * 2 + 1;
+        const action = await step.do(
+          "plan-" + i,
+          {
+            retries: { limit: 2, delay: "3 seconds", backoff: "exponential" },
+            timeout: "90 seconds",
+          },
+          async () => {
+            const log = await vault().task(id);
+            if (log.status !== "running") return null;
+            const a = await decide(this.env, log.entries, i === maxSteps);
+            const done = a.tool === "finish";
+            await vault().taskEvent(
+              id,
+              n,
+              { kind: done ? "answer" : "tool", ...a },
+              done ? "complete" : "running",
+            );
+            return a;
+          },
+        );
+        if (!action || action.tool === "finish") return;
+        for (let attempt = 0; attempt < 12; attempt++) {
+          const state = await step.do(
+            "tool-" + i + "-" + attempt,
+            { retries: { limit: 0, delay: "1 second" }, timeout: "90 seconds" },
+            async () => {
+              if ((await vault().taskStatus(id)).status !== "running")
+                return "stop";
+              let result;
+              try {
+                result = await execute(this.env, owner, action);
+              } catch {
+                result = {
+                  failed: true,
+                  output:
+                    "도구를 실행하지 못했어요. 주소나 입력을 확인해 주세요.",
+                };
+              }
+              if (result.busy) {
+                if (attempt < 11) return "wait";
+                result = {
+                  failed: true,
+                  output:
+                    "수동 셸이 사용 중이라 격리된 셸을 시작하지 못했어요.",
+                };
+              }
+              await vault().taskEvent(id, n + 1, {
+                kind: "result",
+                tool: action.tool,
+                ...result,
+              });
+              return "next";
+            },
+          );
+          if (state === "stop") return;
+          if (state === "next") break;
+          await step.sleep("free-shell-" + i + "-" + attempt, "15 seconds");
+        }
+      }
+    } catch (e) {
+      await step.do("mark-failed", async () =>
+        vault().taskEvent(
+          id,
+          999,
+          {
+            kind: "error",
+            message: "작업이 중단됐어요. 완료된 단계의 결과를 확인해 주세요.",
+          },
+          "failed",
+        ),
+      );
+      throw e;
+    }
+  }
+}

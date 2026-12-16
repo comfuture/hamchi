@@ -2,6 +2,8 @@ import { connection, checkConnection, kinds } from "./connections.js";
 import { browse } from "./browser.js";
 import { chat, voice, extractMemory } from "./ai.js";
 import { authenticate } from "./device.js";
+import { jobRequest, startJob } from "./jobs.js";
+export { AgentJob } from "./jobs.js";
 export { InstantShell } from "./shell.js";
 export { Vault } from "./vault.js";
 const reply = (data, status = 200) =>
@@ -9,6 +11,7 @@ const reply = (data, status = 200) =>
 const limits = {
   "/browse": 35,
   "/shell": 60,
+  "/tasks": 12000,
   "/connections": 120,
   "/vault": 400,
   "/chat": 150,
@@ -46,7 +49,16 @@ export default {
       const body = JSON.parse(raw);
       if (path === "/voice") return reply(await voice(env, body));
       if (path === "/memory") return reply(await extractMemory(env, body));
-      if (path === "/chat") return reply(await chat(env, body));
+      if (path === "/tasks") {
+        const data = await jobRequest(env, access, body);
+        return data ? reply(data) : reply({}, 404);
+      }
+      if (path === "/chat") {
+        const r = await chat(env, body);
+        return reply(
+          r.mode === "job" ? await startJob(env, access, body, r.goal) : r,
+        );
+      }
       if (path === "/connections") {
         if (body.op === "save") await vault.save(...connection(body));
         else if (body.op === "check")

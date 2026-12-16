@@ -97,6 +97,65 @@ export class Vault extends DurableObject {
       return this.ctx.storage.delete(id);
     return false;
   }
+  // A separate namespace, with one authenticated ciphertext per log event.
+  async taskEvent(id, seq, event, status = "running") {
+    const head = "task:" + id;
+    const name = "log:" + id + ":" + String(seq).padStart(3, "0");
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const time = Date.now();
+    const cipher = await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv, additionalData: utf.encode(name) },
+      await this.key(),
+      utf.encode(JSON.stringify({ ...event, time })),
+    );
+    return this.ctx.storage.transaction(async (tx) => {
+      const prior = await tx.get(head);
+      if ((!prior && seq !== 0) || (prior && prior.status !== "running"))
+        return false;
+      if (prior && seq <= prior.seq) return true;
+      await tx.put(name, { iv, cipher });
+      await tx.put(head, {
+        id,
+        status,
+        seq,
+        time: prior?.time ?? time,
+        updated: time,
+        tool: event.tool || null,
+        kind: event.kind,
+        count: (prior?.count ?? 0) + (event.kind === "tool" ? 1 : 0),
+      });
+      return true;
+    });
+  }
+  async task(id, after = -1) {
+    const meta = await this.ctx.storage.get("task:" + id);
+    if (!meta) return null;
+    const prefix = "log:" + id + ":";
+    const rows = await this.ctx.storage.list({
+      prefix,
+      start: prefix + String(after + 1).padStart(3, "0"),
+      end: prefix + String(meta.seq + 1).padStart(3, "0"),
+    });
+    const key = await this.key();
+    const entries = await Promise.all(
+      [...rows].map(async ([name, { iv, cipher }]) => {
+        const bytes = await crypto.subtle.decrypt(
+          { name: "AES-GCM", iv, additionalData: utf.encode(name) },
+          key,
+          cipher,
+        );
+        return JSON.parse(new TextDecoder().decode(bytes));
+      }),
+    );
+    return { ...meta, entries };
+  }
+  async taskStatus(id) {
+    return (await this.ctx.storage.get("task:" + id)) ?? null;
+  }
+  async taskIndex() {
+    const rows = await this.ctx.storage.list({ prefix: "task:" });
+    return [...rows.values()].sort((a, b) => b.time - a.time);
+  }
   async allow(action, limit) {
     const today = new Date().toISOString().slice(0, 10);
     const k = "usage:" + action;

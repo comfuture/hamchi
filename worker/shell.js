@@ -66,7 +66,43 @@ export class InstantShell extends DurableObject {
   sessions = new Set();
   guest = null;
   stopping = Promise.resolve();
+  // Automation gets an empty, disconnected guest, never a manual PTY's disk.
+  async command(script) {
+    if (this.sessions.size || this.automated) return { busy: true };
+    this.automated = true;
+    let vm;
+    try {
+      await this.stopping;
+      if (!(await this.env.VAULT.getByName("budget").allow("/shell", 60)))
+        return { failed: true, output: "셸 일일 한도에 도달했어요." };
+      vm = await boot(this.env.SHELL_ASSETS);
+      const result = await vm.exec("/bin/sh", ["-c", script], {
+        user: "user",
+        signal: AbortSignal.timeout(45000),
+        maxBuffer: 32768,
+      });
+      return {
+        output: (
+          "exit " +
+          (result.exitCode ?? result.signal) +
+          "\n" +
+          result.stdout +
+          result.stderr
+        ).slice(0, 4000),
+      };
+    } catch (e) {
+      if (e.message === "busy") return { busy: true };
+      return { output: "셸 실행 실패 또는 시간·출력 한도 초과", failed: true };
+    } finally {
+      try {
+        if (vm) await vm.stop();
+      } finally {
+        this.automated = false;
+      }
+    }
+  }
   fetch() {
+    if (this.automated) return new Response(null, { status: 423 });
     // Reserve synchronously, before the first await (including cold boot).
     if (this.sessions.size >= 2) return new Response(null, { status: 409 });
     const [client, ws] = Object.values(new WebSocketPair());

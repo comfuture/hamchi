@@ -3,6 +3,9 @@
   "main": "src.js",
   "preview_urls": false,
   "compatibility_date": "2026-12-01",
+  "workflows": [
+    { "binding": "JOBS", "name": "hamchi-agent", "class_name": "AgentJob" },
+  ],
   "ai": {
     "binding": "AI",
   },

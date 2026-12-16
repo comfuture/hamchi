@@ -320,3 +320,53 @@ export function browse(env, vault, ctx) {
   socket.addEventListener("error", () => ctx.waitUntil(close()));
   return new Response(null, { status: 101, webSocket: client });
 }
+
+// A workflow never attaches to the user's interactive browser or restores cookies.
+export async function readPublicPage(env, target) {
+  const url = secure(target);
+  const browser = await puppeteer.launch(env.BROWSER);
+  try {
+    const page = await browser.newPage();
+    await page.setRequestInterception(true);
+    page.on("request", (req) => {
+      let allow = false;
+      try {
+        secure(req.url());
+        allow = req.method() === "GET";
+      } catch {}
+      (allow ? req.continue() : req.abort()).catch(() => {});
+    });
+    const response = await page.goto(url.href, {
+      waitUntil: "domcontentloaded",
+      timeout: 20000,
+    });
+    await wait(650);
+    const data = await page.evaluate(() => ({
+      title: document.title.slice(0, 180),
+      body: (document.querySelector("main") || document.body).innerText.slice(
+        0,
+        2700,
+      ),
+      links: [...document.links]
+        .filter((a) => a.innerText.trim() && a.href.startsWith("https://"))
+        .slice(0, 6)
+        .map(
+          (a) => a.innerText.trim().slice(0, 45) + " " + a.href.slice(0, 170),
+        ),
+    }));
+    return {
+      output: [
+        page.url(),
+        response?.status(),
+        data.title,
+        data.body,
+        ...data.links,
+      ]
+        .join("\n")
+        .slice(0, 4000),
+      failed: !response?.ok(),
+    };
+  } finally {
+    await browser.close().catch(() => {});
+  }
+}
