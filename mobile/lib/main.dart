@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:ui' as ui;
+
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -355,9 +355,11 @@ class _ChatState extends State<Chat> {
     builder: (_, _) => Align(
       alignment: Alignment.centerLeft,
       child: GestureDetector(
-        onTap: () => push(BrowserView(api, remote: r)),
+        onTap: () => push(
+          BrowserView(api, remote: r.ended && r.frame == null ? null : r),
+        ),
         child: Container(
-          width: 255,
+          width: 218,
           margin: const EdgeInsets.only(top: 12),
           decoration: pill(surface, 20),
           clipBehavior: Clip.antiAlias,
@@ -376,6 +378,11 @@ class _ChatState extends State<Chat> {
               ),
               if (r.frame != null)
                 Screen(r)
+              else if (r.ended)
+                const Padding(
+                  padding: EdgeInsets.all(12),
+                  child: Text("다시 열려면 여기를 탭하세요."),
+                )
               else
                 const LinearProgressIndicator(color: lilac),
             ],
@@ -533,20 +540,16 @@ class _ChatState extends State<Chat> {
                   top: 0,
                   left: 0,
                   right: 0,
-                  child: ClipRect(
-                    child: BackdropFilter(
-                      filter: ui.ImageFilter.blur(sigmaX: 6, sigmaY: 6),
-                      child: Container(
-                        decoration: const BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [bg, Color(0x00101115)],
-                          ),
-                        ),
-                        child: header(),
+                  child: Container(
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        stops: [0, .52, 1],
+                        colors: [bg, Color(0xed101115), Color(0x00101115)],
                       ),
                     ),
+                    child: header(),
                   ),
                 ),
               ],

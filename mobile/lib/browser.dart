@@ -32,6 +32,7 @@ class Remote extends ChangeNotifier {
           final m = jsonDecode(raw);
           if (m['frame'] != null) {
             frame = base64Decode(m['frame']);
+            if (url != m['url']) pointer = null;
             url = m['url'];
           }
           if (m['x'] != null) {
@@ -124,7 +125,7 @@ class Screen extends StatelessWidget {
                 AnimatedPositioned(
                   duration: const Duration(milliseconds: 200),
                   curve: Curves.easeOut,
-                  left: p.dx * box.maxWidth / 420 - 6,
+                  left: p.dx * box.maxWidth / 420 - 22,
                   top: p.dy * box.maxHeight / 600 - 4,
                   child: const Stack(
                     children: [
@@ -189,7 +190,9 @@ class _BrowserViewState extends State<BrowserView> {
   @override
   void initState() {
     super.initState();
-    if (widget.remote == null) r.start();
+    if (widget.remote == null) {
+      r.start();
+    }
   }
 
   @override
