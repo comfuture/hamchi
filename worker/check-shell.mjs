@@ -6,7 +6,15 @@ import {
 } from "node:crypto";
 import { createRequire } from "node:module";
 import { spawn } from "node:child_process";
-import { readFileSync, writeFileSync, unlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  mkdtempSync,
+  rmSync,
+  readFileSync,
+  writeFileSync,
+  unlinkSync,
+} from "node:fs";
 const req = createRequire(process.cwd() + "/package.json");
 const WS = req("ws");
 const keys = Array.from({ length: 2 }, () => {
@@ -36,11 +44,15 @@ cfg.vars = {
 };
 writeFileSync(".dev.vars.check.json", JSON.stringify(cfg));
 const host = "127.0.0.1:8989";
+// Do not share the daily budget or cached disk with other test runs.
+const state = mkdtempSync(join(tmpdir(), "hamchi-shell-"));
 const command = spawn(
   "node_modules/.bin/wrangler",
   [
     "dev",
     "--local",
+    "--persist-to",
+    state,
     "--config",
     ".dev.vars.check.json",
     "--port",
@@ -109,16 +121,19 @@ function open(index, cmd) {
   return client;
 }
 try {
-  for (let i = 0; i < 45; i++) {
+  const deadline = Date.now() + 90000;
+  while (true) {
     try {
-      await fetch("http://" + host);
+      await fetch("http://" + host, { signal: AbortSignal.timeout(15000) });
       break;
     } catch {
+      if (command.exitCode !== null || Date.now() >= deadline)
+        throw Error("Local shell Worker did not start");
       await sleep(350);
     }
   }
   for (let i = 0; i < 3; i++) open(0, "echo hi >/tmp/sample; id; uname -s");
-  for (let i = 0; i < 32 && clients.filter((c) => c.ok).length < 2; i++)
+  for (let i = 0; i < 80 && clients.filter((c) => c.ok).length < 2; i++)
     await sleep(500);
   if (
     clients.filter((c) => c.ok).length !== 2 ||
@@ -141,4 +156,5 @@ try {
     process.kill(-command.pid, "SIGTERM");
   } catch {}
   unlinkSync(".dev.vars.check.json");
+  rmSync(state, { recursive: true, force: true, maxRetries: 3 });
 }
