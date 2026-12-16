@@ -111,6 +111,7 @@ class CallTools extends ChangeNotifier {
         final result = await api.post('/chat', {
           'tool': name,
           'query': field('query', 800),
+          if (args['lang'] != null) 'lang': field('lang', 8),
           'instructions': api.memory.instructions,
         });
         return {'text': result['text'], 'sources': result['sources']};

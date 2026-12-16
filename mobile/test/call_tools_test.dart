@@ -98,9 +98,14 @@ void main() {
       );
       expect(tools.browser, isNull);
       expect(
-        (await tools.execute('public_search', {'query': '검색'}))['text'],
+        (await tools.execute('public_search', {
+          'query': 'Flutter',
+          'lang': 'ko,ja,en',
+        }))['text'],
         '검색 결과',
       );
+      expect(api.requests.single['lang'], 'ko,ja,en');
+      expect(api.requests.single['query'], 'Flutter');
       await tools.execute('start_task', {'goal': '세 가지 비교'});
       expect(calls, ['example']);
       expect(api.requests[1]['messages'].single['content'], '세 가지 비교');
