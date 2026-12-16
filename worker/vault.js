@@ -152,7 +152,9 @@ export class Vault extends DurableObject {
         updated: time,
         tool: event.tool || null,
         kind: event.kind,
-        count: (prior?.count ?? 0) + (event.kind === "tool" ? 1 : 0),
+        count:
+          (prior?.count ?? 0) +
+          (event.kind === "tool" ? 1 + (event.parallel?.length ?? 0) : 0),
       });
       return true;
     });

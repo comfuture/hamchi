@@ -2,6 +2,7 @@ import { sendCompletion, waitForRegistration } from "./fcm.js";
 import { WorkflowEntrypoint } from "cloudflare:workers";
 import { decide, maxSteps } from "./planner.js";
 import { readPublicPage } from "./browser.js";
+import { runSearches } from "./task-search.js";
 import { taskSearch } from "./ai.js";
 
 export async function startJob(env, { owner, vault }, body, goal) {
@@ -63,11 +64,17 @@ export async function jobRequest(env, access, body) {
 async function execute(env, owner, action) {
   const { tool, input } = action;
   if (tool === "shell") return env.SHELLS.getByName(owner).command(input);
-  const limit = tool === "browser" ? ["/browse", 35] : ["/chat", 150];
-  if (!(await env.VAULT.getByName("budget").allow(...limit)))
-    return { failed: true, output: "도구 일일 한도에 도달했어요." };
-  if (tool === "browser") return readPublicPage(env, input);
-  return taskSearch(env, input.slice(0, 800), action.lang);
+  const budget = env.VAULT.getByName("budget");
+  const limited = { failed: true, output: "도구 일일 한도에 도달했어요." };
+  if (tool === "browser")
+    return (await budget.allow("/browse", 35))
+      ? readPublicPage(env, input)
+      : limited;
+  return runSearches(action, async (query, lang) =>
+    (await budget.allow("/chat", 150))
+      ? taskSearch(env, query.slice(0, 800), lang)
+      : limited,
+  );
 }
 
 export class AgentJob extends WorkflowEntrypoint {

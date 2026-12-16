@@ -99,7 +99,7 @@ test("task planner knows networked Python capabilities and per-command isolation
       JSON.stringify({ tool: "shell", input: "python3 -c 'print(42)'" }),
       (req) => {
         prompt = req.input[0].content;
-        assert.equal(req.reasoning.effort, "medium");
+        assert.equal(req.reasoning.effort, "low");
       },
     ),
     [{ message: "계산해 줘" }],
@@ -196,4 +196,32 @@ test("after repeated failures the planner keeps evidence and reserves a final an
   await assert.rejects(decide(model("private text"), entries, false), {
     message: "Invalid task response format",
   });
+});
+test("replans a duplicate without search and charges every query to the step limit", async () => {
+  const entries = [
+    { message: "비교" },
+    { kind: "tool", tool: "search", input: "train", lang: "en" },
+    { kind: "result", tool: "search", output: "ok" },
+  ];
+  const env = model(JSON.stringify(entries[1]));
+  const first = env.AI.gateway();
+  const finish = model('{"tool":"finish","message":"완료"}', (req) =>
+    assert.ok(!req.text.format.schema.properties.tool.enum.includes("search")),
+  ).AI.gateway();
+  let calls = 0;
+  env.AI.gateway = () => (calls++ ? finish : first);
+  assert.equal((await decide(env, entries, false)).tool, "finish");
+  assert.equal(calls, 2);
+  const end = model('{"tool":"finish","message":"완료"}', (req) =>
+    assert.deepEqual(req.text.format.schema.properties.tool.enum, ["finish"]),
+  );
+  await decide(
+    end,
+    [
+      ...entries,
+      ...Array(19).fill({ kind: "result", tool: "shell" }),
+      { kind: "result", tool: "search", searchCount: 4 },
+    ],
+    false,
+  );
 });
