@@ -405,6 +405,9 @@ class _ChatState extends State<Chat> {
                 onSubmitted: submit,
                 decoration: const InputDecoration(
                   hintText: '메시지 보내기',
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
                   isDense: true,
                   contentPadding: EdgeInsets.symmetric(
                     horizontal: 6,
