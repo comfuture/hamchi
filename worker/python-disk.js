@@ -61,7 +61,7 @@ export async function pythonDisk(assets, sql, image = manifest) {
   );
 }
 
-// Kernel reads may span blocks. Retain at most 8 MiB outside the 64 MiB VM.
+// Kernel reads may span blocks. Retain at most 4 MiB outside the 72 MiB VM.
 export function diskReader({ size, chunk }, load) {
   const recent = new Map();
   return {
@@ -80,7 +80,7 @@ export function diskReader({ size, chunk }, load) {
           bytes = load(i);
           if (bytes.length !== Math.min(chunk, size - i * chunk))
             throw Error("Truncated disk block");
-          if (recent.size >= 16) recent.delete(recent.keys().next().value);
+          if (recent.size >= 8) recent.delete(recent.keys().next().value);
         }
         recent.set(i, bytes);
         const count = Math.min(n - offset, bytes.length - start);

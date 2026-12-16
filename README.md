@@ -41,7 +41,7 @@ flutter run --dart-define=WORKER=your-worker.example.com
 
 ## 인스턴트 셸과 백그라운드 작업
 
-수동 셸과 자동 작업에서 Python 3.14.11, uv 0.11.19, curl 8.23.0을 바로 사용할 수 있습니다. 게스트는 64MiB 메모리와 압축 스왑을 사용합니다. 간단한 계산은 Python으로 직접 실행합니다.
+수동 셸과 자동 작업에서 Python 3.14.11, uv 0.11.19, curl 8.23.0을 바로 사용할 수 있습니다. 게스트는 72MiB 메모리와 압축 스왑을 사용합니다. 간단한 계산은 Python으로 직접 실행합니다.
 
 ```sh
 python3 -c 'from statistics import median; print(median([11, 7, 8, 13, 4]))'

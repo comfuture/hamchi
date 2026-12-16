@@ -33,7 +33,7 @@ if (wait)
 let lease;
 const pythonEnv = {
   UV_NO_BUILD: "1",
-  UV_CONCURRENT_DOWNLOADS: "2",
+  UV_CONCURRENT_DOWNLOADS: "1",
   UV_HTTP_RETRIES: "1",
   UV_PYTHON_DOWNLOADS: "never",
   UV_LINK_MODE: "copy",
@@ -61,7 +61,7 @@ async function boot(assets, storage) {
     const vm = await createKernel({
       kernel,
       jit: false,
-      memoryMiB: 64,
+      memoryMiB: 72,
       zram: true,
       memoryFallbackMiB: [],
       distro: new BaseDisk({

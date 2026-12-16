@@ -6,21 +6,21 @@ import { diskReader, pythonDisk } from "./python-disk.js";
 
 test("unaligned reads cross blocks and evict the least recently used block", () => {
   const reads = [];
-  const disk = diskReader({ size: 35, chunk: 2 }, (i) => {
+  const disk = diskReader({ size: 19, chunk: 2 }, (i) => {
     reads.push(i);
-    return Uint8Array.from([2 * i, 2 * i + 1].filter((x) => x < 35));
+    return Uint8Array.from([2 * i, 2 * i + 1].filter((x) => x < 19));
   });
   assert.deepEqual([...disk.read(1, 3)], [1, 2, 3]);
-  disk.read(0, 32);
+  disk.read(0, 16);
   disk.read(0, 1);
-  disk.read(32, 3);
+  disk.read(16, 3);
   assert.deepEqual(
     reads,
-    Array.from({ length: 18 }, (_, i) => i),
+    Array.from({ length: 10 }, (_, i) => i),
   );
   assert.deepEqual([...disk.read(2, 1)], [2]);
   assert.equal(reads.at(-1), 1);
-  assert.throws(() => disk.read(34, 2), RangeError);
+  assert.throws(() => disk.read(18, 2), RangeError);
   assert.throws(
     () => diskReader({ size: 3, chunk: 2 }, () => new Uint8Array(1)).read(0, 1),
     /Truncated/,
