@@ -61,6 +61,45 @@ const ideas = [
   ),
 ];
 
+const taskIdeas = [
+  (
+    '🚄',
+    '여행',
+    '부산까지 기차와 비행기, 뭐가 나을까요?',
+    '서울역에서 해운대까지 환승과 대기 시간을 포함해 총비용과 시간을 비교해요.',
+    '서울역에서 부산 해운대역까지 KTX와 국내선 항공편을 이용하는 두 경로를 비교해 줘. 각 구간의 운임과 소요 시간을 공식 자료에서 찾고, 공항 대기 시간을 따로 표시해 줘. 1인 편도 총비용과 시간을 Python으로 합산하고 출처와 가정을 알려 줘.',
+  ),
+  (
+    '📊',
+    '생활',
+    '우리 집 전기요금 줄이기',
+    '누진 구간을 확인하고 한 달에 50kWh를 아끼면 얼마나 절약되는지 계산해요.',
+    '한전의 최신 주택용 저압 전기요금표에서 여름철 누진 구간과 기본요금을 확인해 줘. 월 400kWh와 350kWh의 기본요금과 전력량요금을 Python으로 각각 계산해 절약액을 비교하고, 제외한 항목과 출처를 알려 줘.',
+  ),
+  (
+    '🌏',
+    '지식',
+    '지난 일주일, 지진이 잦았던 곳',
+    '미국 지질조사국의 공개 데이터를 내려받아 지진 발생 지역과 최대 규모를 집계해요.',
+    '미국 지질조사국의 최근 7일 규모 4.5 이상 지진 CSV를 https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/4.5_week.csv 에서 Python으로 읽어 줘. 전체 건수와 날짜별 건수를 검산하고 지진이 많은 지역 세 곳과 최대 규모 지진의 위치, 집계 시각, 출처를 정리해 줘.',
+  ),
+  (
+    '🧰',
+    '개발',
+    'Python 패키지 두 개 비교하기',
+    'PyPI에서 requests와 httpx의 버전, Python 지원 범위와 의존성을 대조해요.',
+    'Python으로 PyPI의 requests와 httpx 공개 JSON을 각각 읽어 최신 안정 버전, 출시일, 지원 Python 버전과 필수 의존성을 비교해 줘. 선택 의존성은 제외하고 동기 및 비동기 HTTP 작업에 어느 쪽이 알맞은지 공식 문서 링크와 함께 정리해 줘.',
+  ),
+];
+
+// Keep the original order of quick ideas used by the home shortcuts.
+final _suggestions = [
+  for (final (index, idea) in ideas.indexed) ...[
+    (idea, false),
+    if (index < taskIdeas.length) (taskIdeas[index], true),
+  ],
+];
+
 class Explore extends StatefulWidget {
   const Explore({super.key});
   @override
@@ -84,12 +123,12 @@ class _ExploreState extends State<Explore> {
           scrollDirection: Axis.horizontal,
           child: Row(
             children: [
-              for (final tag in ['추천', '여행', '생활', '지식', '개발'])
+              for (final tag in ['추천', '작업', '여행', '생활', '지식', '개발'])
                 Padding(
                   padding: const EdgeInsets.only(right: 8),
                   child: ChoiceChip(
                     label: Text(
-                      '${{'추천': '⭐', '여행': '🧳', '생활': '🏡', '지식': '📚', '개발': '💻'}[tag]}  $tag',
+                      '${{'추천': '⭐', '작업': '⚡', '여행': '🧳', '생활': '🏡', '지식': '📚', '개발': '💻'}[tag]}  $tag',
                     ),
                     selected: filter == tag,
                     onSelected: (_) => setState(() => filter = tag),
@@ -104,72 +143,91 @@ class _ExploreState extends State<Explore> {
           ),
         ),
         const SizedBox(height: 20),
-        Text(
-          filter == '추천' ? '햄치의 추천' : filter,
-          style: const TextStyle(color: muted, fontWeight: FontWeight.bold),
-        ),
+        Text(switch (filter) {
+          '추천' => '햄치의 추천',
+          '작업' => '백그라운드에서 햄치에게 맡기기',
+          _ => filter,
+        }, style: const TextStyle(color: muted, fontWeight: FontWeight.bold)),
         const SizedBox(height: 4),
-        for (final i in ideas.where(
-          (e) => filter == '추천' || e.$2 == filter,
-        )) ...[
-          InkWell(
-            onTap: () => Navigator.pop(context, i.$5),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 16),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(i.$1, style: const TextStyle(fontSize: 29)),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          i.$3,
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w700,
-                            fontSize: 16,
-                          ),
-                        ),
-                        const SizedBox(height: 5),
-                        Text(
-                          i.$4,
-                          style: const TextStyle(
-                            color: Color(0xffbebfc8),
-                            height: 1.45,
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-                        Row(
-                          children: [
-                            Text(
-                              i.$2,
-                              style: const TextStyle(
-                                color: muted,
-                                fontSize: 13,
-                              ),
+        for (final (i, task) in _suggestions)
+          if (filter == '추천' || filter == i.$2 || (filter == '작업' && task)) ...[
+            InkWell(
+              onTap: () =>
+                  Navigator.pop(context, task ? '백그라운드 작업으로 ${i.$5}' : i.$5),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(i.$1, style: const TextStyle(fontSize: 29)),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            i.$3,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 16,
                             ),
-                            const Spacer(),
-                            Container(
-                              decoration: pill(bubble, 11),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 6,
-                              ),
-                              child: const Text('시작', style: bold),
+                          ),
+                          const SizedBox(height: 5),
+                          Text(
+                            i.$4,
+                            style: const TextStyle(
+                              color: Color(0xffbebfc8),
+                              height: 1.45,
                             ),
-                          ],
-                        ),
-                      ],
+                          ),
+                          const SizedBox(height: 14),
+                          Row(
+                            children: [
+                              Text(
+                                i.$2,
+                                style: const TextStyle(
+                                  color: muted,
+                                  fontSize: 13,
+                                ),
+                              ),
+                              if (task) ...[
+                                const SizedBox(width: 10),
+                                const Icon(
+                                  Icons.bolt_rounded,
+                                  size: 15,
+                                  color: lilac,
+                                ),
+                                const Expanded(
+                                  child: Text(
+                                    '백그라운드 작업',
+                                    style: TextStyle(
+                                      color: lilac,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                              if (!task) const Spacer(),
+                              Container(
+                                decoration: pill(bubble, 11),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 6,
+                                ),
+                                child: const Text('시작', style: bold),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
-          ),
-          const Divider(height: 1, color: Colors.white12),
-        ],
+            const Divider(height: 1, color: Colors.white12),
+          ],
       ],
     ),
   );

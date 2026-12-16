@@ -27,10 +27,58 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.textContaining('🧳'));
     await t.pumpAndSettle();
+    expect(find.text(taskIdeas.first.$3), findsOneWidget);
     expect(find.text('달은 왜 한쪽 면만 보일까요?'), findsNothing);
     await t.tap(find.text('도쿄에서 보내는 하루'));
     await t.pumpAndSettle();
     expect(draft, contains('아사쿠사'));
+  });
+  testWidgets('recommendations mix quick answers and editable task drafts', (
+    t,
+  ) async {
+    t.view.physicalSize = const Size(360, 800);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    String? draft;
+    await t.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () async {
+                draft = await Navigator.push<String>(
+                  context,
+                  MaterialPageRoute(builder: (_) => const Explore()),
+                );
+              },
+              child: const Text('열기'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.tap(find.text('열기'));
+    await t.pumpAndSettle();
+    expect(find.text(ideas.first.$3), findsOneWidget);
+    expect(find.text(taskIdeas.first.$3), findsOneWidget);
+    await t.tap(find.textContaining('⚡'));
+    await t.pumpAndSettle();
+    expect(find.text(ideas.first.$3), findsNothing);
+    expect(draft, isNull);
+    for (final example in taskIdeas) {
+      await t.scrollUntilVisible(
+        find.text(example.$3),
+        160,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text(example.$3), findsOneWidget);
+    }
+    expect(find.text('백그라운드 작업'), findsWidgets);
+    await t.tap(find.text(taskIdeas.last.$3));
+    await t.pumpAndSettle();
+    expect(draft, '백그라운드 작업으로 ${taskIdeas.last.$5}');
+    expect(t.takeException(), isNull);
   });
   testWidgets('typing animation and floating avatar release their tickers', (
     t,
