@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import image from "./python-image.json" with { type: "json" };
 import { fetchDistro } from "unkernel/node";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile, readdir, unlink } from "node:fs/promises";
 const base = await readFile(await fetchDistro("alpine"));
 if (
   createHash("sha256").update(base).digest("hex") !==
@@ -15,6 +15,7 @@ await writeFile(".shell-assets/alpine.bin", base);
 // Keep binary assets out of Git. A warm deploy needs no Docker or apk access.
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const pathFor = (i) => ".shell-assets/python-" + i + ".bin";
+const groupBytes = image.chunk * image.group;
 let cached = true;
 for (const [i, digest] of image.blocks.entries()) {
   const bytes = await readFile(pathFor(i)).catch(() => null);
@@ -45,8 +46,13 @@ if (!cached) {
   if (hash(disk) !== image.sha256 || disk.length !== image.size)
     throw Error("Unexpected Python disk. Check the pinned Alpine packages.");
   for (const [i, digest] of image.blocks.entries()) {
-    const bytes = disk.subarray(i * image.chunk, (i + 1) * image.chunk);
+    const bytes = disk.subarray(i * groupBytes, (i + 1) * groupBytes);
     if (hash(bytes) !== digest) throw Error("Invalid Python disk manifest");
     await writeFile(pathFor(i), bytes);
   }
+}
+for (const file of await readdir(".shell-assets")) {
+  const match = /^python-(\d+)\.bin$/.exec(file);
+  if (match && Number(match[1]) >= image.blocks.length)
+    await unlink(".shell-assets/" + file);
 }

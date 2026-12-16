@@ -1,3 +1,4 @@
+import { pythonDisk } from "./python-disk.js";
 import { DurableObject } from "cloudflare:workers";
 import { BaseDisk, createKernel } from "unkernel/web";
 import kernel from "unkernel/unkernel.wasm";
@@ -28,7 +29,17 @@ if (wait)
 
 // One running kernel per JS thread. Never share a guest between DOs.
 let lease;
-async function boot(assets) {
+const pythonEnv = {
+  UV_OFFLINE: "1",
+  UV_PYTHON_DOWNLOADS: "never",
+  UV_NO_INDEX: "1",
+  UV_FIND_LINKS: "/usr/share/wheels",
+  UV_LINK_MODE: "copy",
+  UV_CONCURRENT_INSTALLS: "1",
+  UV_NO_PROGRESS: "1",
+  PYTHONDONTWRITEBYTECODE: "1",
+};
+async function boot(assets, storage) {
   if (lease && Date.now() - lease.tick < 8000) throw Error("busy");
   const token = { tick: Date.now() };
   lease = token;
@@ -43,19 +54,37 @@ async function boot(assets) {
     const file = await assets.fetch("https://assets.internal/alpine.bin");
     if (!file.ok) throw Error("image");
     const base = new Uint8Array(await file.arrayBuffer());
+    await storage.setAlarm(Date.now() + 7 * 86400000);
+    const tools = await pythonDisk(assets, storage.sql);
     const vm = await createKernel({
       kernel,
       jit: false,
       memoryMiB: 64,
+      zram: true,
       memoryFallbackMiB: [],
       distro: new BaseDisk({
         size: base.length,
         read: (pos, len) => base.subarray(pos, pos + len),
       }),
+      disks: [new BaseDisk(tools)],
       net: false,
     });
     vm.exited.then(release, release);
-    return vm;
+    try {
+      const mounted = await vm.exec(
+        "/bin/sh",
+        [
+          "-c",
+          "mkdir -p /mnt && mount -t erofs -o ro,nosuid,nodev /dev/wdb /mnt && mount -t overlay -o ro,nosuid,nodev,lowerdir=/mnt:/usr overlay /usr",
+        ],
+        { user: "root", signal: AbortSignal.timeout(10000) },
+      );
+      if (mounted.exitCode !== 0) throw Error("Python mount failed");
+      return vm;
+    } catch (error) {
+      await vm.stop();
+      throw error;
+    }
   } catch (e) {
     release();
     throw e;
@@ -66,6 +95,17 @@ export class InstantShell extends DurableObject {
   sessions = new Set();
   guest = null;
   stopping = Promise.resolve();
+  async alarm() {
+    // A new session may have rescheduled the alarm as it was delivered.
+    if (
+      this.sessions.size ||
+      this.automated ||
+      (await this.ctx.storage.getAlarm())
+    )
+      return;
+    this.ctx.storage.sql.exec("DROP TABLE IF EXISTS python_blocks");
+  }
+
   // Automation gets an empty, disconnected guest, never a manual PTY's disk.
   async command(script) {
     if (this.sessions.size || this.automated) return { busy: true };
@@ -75,9 +115,10 @@ export class InstantShell extends DurableObject {
       await this.stopping;
       if (!(await this.env.VAULT.getByName("budget").allow("/shell", 60)))
         return { failed: true, output: "셸 일일 한도에 도달했어요." };
-      vm = await boot(this.env.SHELL_ASSETS);
+      vm = await boot(this.env.SHELL_ASSETS, this.ctx.storage);
       const result = await vm.exec("/bin/sh", ["-c", script], {
         user: "user",
+        env: pythonEnv,
         signal: AbortSignal.timeout(45000),
         maxBuffer: 32768,
       });
@@ -160,10 +201,14 @@ export class InstantShell extends DurableObject {
     });
     try {
       await this.stopping;
-      const vm = await (this.guest ??= boot(this.env.SHELL_ASSETS));
+      const vm = await (this.guest ??= boot(
+        this.env.SHELL_ASSETS,
+        this.ctx.storage,
+      ));
       if (closed) return;
       child = await vm.spawn("/bin/sh", ["-l"], {
         user: "user",
+        env: pythonEnv,
         pty: true,
         term: "xterm-256color",
         cols: 44,

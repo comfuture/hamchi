@@ -92,7 +92,10 @@ function open(index, cmd) {
       console.log("recv", index, JSON.stringify(msg.output.slice(0, 130)));
       if (
         output.includes("uid=") &&
-        (index === 0 || output.includes("\r\nfresh\r\n"))
+        (index === 0 ||
+          (output.includes("\r\nfresh\r\n") &&
+            output.includes("2024-02-29") &&
+            output.includes("STATUS0")))
       )
         client.ok = true;
     }
@@ -124,8 +127,11 @@ try {
     throw Error("expected 2+1");
   for (const client of clients) client.close();
   await sleep(1700);
-  const next = open(1, "id; test ! -e /tmp/sample && echo fresh");
-  for (let i = 0; i < 20 && !next.ok; i++) await sleep(500);
+  const next = open(
+    1,
+    "id; test ! -e /tmp/sample && echo fresh; python3 --version && uv --version && uv pip install --target /tmp/libs python-dateutil && PYTHONPATH=/tmp/libs python3 -c 'from datetime import date; from dateutil.relativedelta import relativedelta; print(date(2024,1,31)+relativedelta(months=1))'; echo STATUS$?",
+  );
+  for (let i = 0; i < 80 && !next.ok; i++) await sleep(500);
   await sleep(500);
   if (!next.ok) throw Error("next user");
   console.log("PASSED");
