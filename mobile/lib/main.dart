@@ -59,7 +59,7 @@ class _ChatState extends State<Chat> {
   final messages = <Json>[];
   bool busy = false;
   Remote? remote;
-  int preview = -1;
+  int browserMessage = -1;
   @override
   void initState() {
     super.initState();
@@ -131,7 +131,7 @@ class _ChatState extends State<Chat> {
         final r = Remote(api);
         setState(() {
           remote = r;
-          preview = messages.length - 1;
+          browserMessage = messages.length - 1;
         });
         bottom();
         r.start(res['task']);
@@ -384,47 +384,6 @@ class _ChatState extends State<Chat> {
       ],
     ),
   );
-  Widget browserCard(Remote r) => ListenableBuilder(
-    listenable: r,
-    builder: (_, _) => Align(
-      alignment: Alignment.centerLeft,
-      child: GestureDetector(
-        onTap: () => push(
-          BrowserView(api, remote: r.ended && r.frame == null ? null : r),
-        ),
-        child: Container(
-          width: 218,
-          margin: const EdgeInsets.only(top: 12),
-          decoration: pill(surface, 20),
-          clipBehavior: Clip.antiAlias,
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.all(12),
-                child: Row(
-                  children: [
-                    const Icon(CupertinoIcons.globe, size: 19, color: lilac),
-                    const SizedBox(width: 9),
-                    Expanded(child: Text(r.status, style: bold)),
-                    const Icon(Icons.open_in_full, size: 16),
-                  ],
-                ),
-              ),
-              if (r.frame != null)
-                Screen(r)
-              else if (r.ended)
-                const Padding(
-                  padding: EdgeInsets.all(12),
-                  child: Text("다시 열려면 여기를 탭하세요."),
-                )
-              else
-                const LinearProgressIndicator(color: lilac),
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
   Widget composer() => Padding(
     padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
     child: PlatformSurface(
@@ -607,8 +566,11 @@ class _ChatState extends State<Chat> {
                                 ],
                               ),
                             ),
-                          if (i == preview && remote != null)
-                            browserCard(remote!),
+                          if (i == browserMessage && remote != null)
+                            Arrive(
+                              BrowserActivity(remote!),
+                              key: ObjectKey(remote),
+                            ),
                         ],
                         if (busy)
                           Arrive(

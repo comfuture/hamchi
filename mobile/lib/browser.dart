@@ -19,7 +19,20 @@ class Remote extends ChangeNotifier {
   final result = Completer<String>();
   String get origin => url.startsWith('https://') ? Uri.parse(url).origin : '';
   String get host => origin.isEmpty ? '새 탭' : Uri.parse(origin).host;
+  String _target = '';
+  String get activitySite => origin.isEmpty ? _target : host;
   Future<void> start([Json? task, String? initialUrl]) async {
+    if (task != null) {
+      final target = Uri.tryParse(task['query'] as String);
+      _target = target?.scheme == 'https'
+          ? target!.host
+          : switch (task['site']) {
+              'wiki' => '위키백과',
+              'github' => 'GitHub',
+              'npm' => 'npm',
+              _ => '웹 검색',
+            };
+    }
     try {
       final socket = await api.browser();
       if (ended) {
@@ -87,6 +100,119 @@ class Remote extends ChangeNotifier {
     stop();
     super.dispose();
   }
+}
+
+/// The chat owns this session. Opening its live view must not start a new one.
+class BrowserActivity extends StatelessWidget {
+  const BrowserActivity(this.remote, {super.key});
+  final Remote remote;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: remote,
+    builder: (context, _) {
+      final canOpen = !remote.ended || remote.frame != null;
+      final running = !remote.ended && !remote.result.isCompleted;
+      final label = switch (remote.status) {
+        '브라우저 시작 중' || '연결 중' => '브라우저 시작 중',
+        '연결됨' => '브라우저 사용 중',
+        '세션 종료' when !canOpen => '브라우저 연결 실패',
+        _ => '브라우저 · ${remote.status}',
+      };
+      final color = remote.ended ? muted : lilac;
+      return Padding(
+        padding: const EdgeInsets.only(top: 10),
+        child: Material(
+          color: surface,
+          borderRadius: BorderRadius.circular(16),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: canOpen
+                ? () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => BrowserView(remote.api, remote: remote),
+                    ),
+                  )
+                : null,
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 46),
+              padding: const EdgeInsets.fromLTRB(9, 6, 12, 6),
+              child: Row(
+                children: [
+                  SizedBox.square(
+                    dimension: 38,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        if (running)
+                          const Positioned.fill(
+                            child: CircularProgressIndicator(
+                              strokeWidth: 1.5,
+                              color: lilac,
+                            ),
+                          ),
+                        if (remote.frame case final bytes?)
+                          ClipOval(
+                            child: Image.memory(
+                              bytes,
+                              width: 34,
+                              height: 34,
+                              fit: BoxFit.cover,
+                              cacheWidth:
+                                  (34 * MediaQuery.devicePixelRatioOf(context))
+                                      .ceil(),
+                              gaplessPlayback: true,
+                              excludeFromSemantics: true,
+                            ),
+                          )
+                        else
+                          Icon(Icons.public_rounded, size: 21, color: color),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text.rich(
+                      TextSpan(
+                        text: label,
+                        style: TextStyle(
+                          color: color,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        children: [
+                          if (remote.activitySite.isNotEmpty)
+                            TextSpan(
+                              text: '   ${remote.activitySite}',
+                              style: const TextStyle(
+                                color: muted,
+                                fontWeight: FontWeight.normal,
+                              ),
+                            ),
+                        ],
+                      ),
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  if (canOpen)
+                    const Padding(
+                      padding: EdgeInsets.only(left: 6),
+                      child: Icon(
+                        Icons.chevron_right_rounded,
+                        size: 19,
+                        color: muted,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+  );
 }
 
 class Screen extends StatelessWidget {
