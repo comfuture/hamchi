@@ -6,10 +6,22 @@ import 'jobs.dart';
 import 'shell.dart';
 import 'style.dart';
 
-/// Browsers belong to this call. Terminals and jobs remain in the app's hub
-/// and archive after hang-up. Never send terminal contents or Vault data back.
+/// The chat owns the browser tabs. Calls only borrow the active session.
 class CallTools extends ChangeNotifier {
-  CallTools(this.api, this.shells, this.jobs, this.onJob);
+  CallTools(this.api, this.shells, this.jobs, this.onJob, {BrowserTabs? tabs})
+    : tabs = tabs ?? BrowserTabs(api),
+      ownsTabs = tabs == null {
+    this.tabs.addListener(changedTab);
+  }
+  final BrowserTabs tabs;
+  final bool ownsTabs;
+  void changedTab() {
+    if (browser != null && !_closed) {
+      browser = tabs.active;
+      notifyListeners();
+    }
+  }
+
   final Api api;
   final ShellHub shells;
   final JobBoard jobs;
@@ -40,7 +52,7 @@ class CallTools extends ChangeNotifier {
         final site = field('site', 10);
         final query = field('query', 400);
         final url = Uri.tryParse(query);
-        if (!const {'web', 'wiki', 'github', 'npm'}.contains(site) ||
+        if (!const {'web', 'wiki', 'github', 'npm', 'naver'}.contains(site) ||
             (site == 'web' &&
                 !(query.startsWith('https://') &&
                     url != null &&
@@ -48,16 +60,21 @@ class CallTools extends ChangeNotifier {
                     url.userInfo.isEmpty))) {
           return {'error': '공개 HTTPS 주소를 확인해 주세요.'};
         }
-        browser?.dispose();
-        final remote = browser = Remote(api);
-        show(name);
-        unawaited(remote.start({'site': site, 'query': query}));
-        final page = await remote.result.future.timeout(
-          const Duration(seconds: 40),
-          onTimeout: () => '',
+        final task = {'site': site, 'query': query};
+        final remote = browser = tabs.open(
+          task: task,
+          newTab: args['newTab'] == true,
         );
+        show(name);
+        final page = await remote.navigate(task);
+        if (remote.privatePage) {
+          return {
+            'status': remote.credential != null
+                ? '보안 입력 카드에서 직접 승인해 주세요.'
+                : '보호된 탭을 열었어요. 화면을 직접 확인해 주세요.',
+          };
+        }
         if (page.isEmpty) {
-          remote.stop();
           return {'error': '페이지를 확인하지 못했어요.'};
         }
         return {'host': remote.host, 'page': page};
@@ -105,7 +122,8 @@ class CallTools extends ChangeNotifier {
   @override
   void dispose() {
     _closed = true;
-    browser?.dispose();
+    tabs.removeListener(changedTab);
+    if (ownsTabs) tabs.dispose();
     super.dispose();
   }
 }
@@ -162,7 +180,9 @@ class CallToolPanel extends StatelessWidget {
           }
         }
 
-        final frame = active == 'browse' ? remote?.frame : null;
+        final frame = active == 'browse' && remote?.privatePage != true
+            ? remote?.frame
+            : null;
         return Padding(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
           child: Material(

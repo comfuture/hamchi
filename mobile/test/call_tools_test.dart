@@ -108,6 +108,7 @@ void main() {
       final remote = tools.browser = Remote(api)
         ..url = 'https://www.naver.com/'
         ..status = '연결됨';
+      tools.tabs.tabs.add(remote);
       final terminal = tools.shell = ShellSession(1, () {})
         ..status = '연결됨';
       hub.sessions.add(terminal);

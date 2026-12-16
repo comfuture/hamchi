@@ -6,19 +6,74 @@ import 'package:flutter/material.dart';
 import 'api.dart';
 import 'connections.dart';
 import 'style.dart';
+part 'browser_tabs.dart';
+part 'credential_card.dart';
 
 class Remote extends ChangeNotifier {
   final Api api;
-  Remote(this.api);
+  Remote(this.api, {this.tabs});
+  final BrowserTabs? tabs;
+  Json? credential;
+  bool privatePage = false, applying = false;
+  String outcome = '';
+  int _request = 0;
+  bool get loading =>
+      !ended &&
+      (!result.isCompleted && (_request > 0 || _target.isNotEmpty) ||
+          frame == null);
+  final _connected = Completer<void>();
+  Future<void> _tail = Future.value();
+
+  Future<String> navigate(Json task) {
+    final action = _tail.then((_) async {
+      await _connected.future;
+      if (ended) return '';
+      result = Completer<String>();
+      _request++;
+      status = '페이지 여는 중';
+      send({
+        'op': 'search',
+        'site': task['site'],
+        'query': task['query'],
+        'request': _request,
+      });
+      notifyListeners();
+      return result.future.timeout(
+        const Duration(seconds: 45),
+        onTimeout: () => '',
+      );
+    });
+    _tail = action.then<void>((_) {}, onError: (_) {});
+    return action;
+  }
+
+  void answer(Json prompt, Json answer) {
+    if (ended || applying || prompt['id'] != credential?['id']) return;
+    applying = true;
+    outcome = '';
+    send({
+      'op': 'credential',
+      'id': prompt['id'],
+      'origin': prompt['origin'],
+      ...answer,
+    });
+    notifyListeners();
+  }
+
   String url = '', status = '연결 중', notice = '';
   Uint8List? frame;
   Offset? pointer;
   int clicks = 0;
   bool ended = false;
   WebSocket? ws;
-  final result = Completer<String>();
+  var result = Completer<String>();
   String get origin => url.startsWith('https://') ? Uri.parse(url).origin : '';
   String get host => origin.isEmpty ? '새 탭' : Uri.parse(origin).host;
+  String get tabName => switch (host) {
+    'search.naver.com' => '네이버 검색',
+    'www.naver.com' => '네이버',
+    _ => host.replaceFirst(RegExp(r'^www\.'), ''),
+  };
   String _target = '';
   String get activitySite => origin.isEmpty ? _target : host;
   Future<void> start([Json? task, String? initialUrl]) async {
@@ -27,6 +82,7 @@ class Remote extends ChangeNotifier {
       _target = target?.scheme == 'https'
           ? target!.host
           : switch (task['site']) {
+              'naver' => '네이버',
               'wiki' => '위키백과',
               'github' => 'GitHub',
               'npm' => 'npm',
@@ -44,7 +100,19 @@ class Remote extends ChangeNotifier {
         (raw) {
           if (ended) return;
           final m = jsonDecode(raw);
+          if (m['privatePage'] == true ||
+              m['credential'] != null ||
+              m['privateResult'] == true) {
+            privatePage = true;
+          }
           if (m['frame'] != null) {
+            final next = m['credential'];
+            if (next?['id'] != credential?['id']) {
+              applying = false;
+              if (next != null) outcome = '';
+            }
+            credential = next;
+
             frame = base64Decode(m['frame']);
             if (url != m['url']) pointer = null;
             url = m['url'];
@@ -54,8 +122,25 @@ class Remote extends ChangeNotifier {
             if (m['click'] == true) clicks++;
           }
           if (m['status'] != null) status = m['status'];
-          if (m['observation'] != null && !result.isCompleted) {
-            result.complete(m['observation']);
+          if ((m['observation'] != null || m['privateResult'] == true) &&
+              !result.isCompleted &&
+              (m['request'] == _request ||
+                  (_request == 0 && m['request'] == null))) {
+            result.complete(
+              privatePage || m['privateResult'] == true ? '' : m['observation'],
+            );
+          }
+          if (m['credentialResult'] != null && m['id'] == credential?['id']) {
+            applying = false;
+            outcome = switch (m['credentialResult']) {
+              'submitted' => '인증을 요청했어요. 브라우저에서 결과를 확인해 주세요.',
+              'filled' => '보안 입력을 마쳤어요. 브라우저에서 이어가세요.',
+              'dismissed' => '',
+              _ => '폼이나 연결이 변경됐어요. 사이트를 다시 확인해 주세요.',
+            };
+            if (m['credentialResult'] != 'failed') credential = null;
+            status = credential == null ? '보호된 브라우저' : '보안 입력 대기 중';
+            notice = outcome;
           }
           if (m['notice'] != null) notice = m['notice'];
           if (m['error'] != null) {
@@ -75,6 +160,10 @@ class Remote extends ChangeNotifier {
             ? {'op': 'start'}
             : {'op': 'search', ...task},
       );
+      if (tabs != null && tabs!.active != this) {
+        send({'op': 'background', 'hidden': true});
+      }
+      _connected.complete();
     } catch (_) {
       stop();
     }
@@ -89,6 +178,11 @@ class Remote extends ChangeNotifier {
   void stop() {
     if (ended) return;
     ended = true;
+    if (!_connected.isCompleted) _connected.complete();
+    credential = null;
+    applying = false;
+    outcome = '';
+    if (privatePage) frame = null;
     ws?.close();
     status = '세션 종료';
     if (!result.isCompleted) result.complete('');
@@ -112,7 +206,7 @@ class BrowserActivity extends StatelessWidget {
     listenable: remote,
     builder: (context, _) {
       final canOpen = !remote.ended || remote.frame != null;
-      final running = !remote.ended && !remote.result.isCompleted;
+      final running = remote.loading;
       final label = switch (remote.status) {
         '브라우저 시작 중' || '연결 중' => '브라우저 시작 중',
         '연결됨' => '브라우저 사용 중',
@@ -151,7 +245,8 @@ class BrowserActivity extends StatelessWidget {
                               color: lilac,
                             ),
                           ),
-                        if (remote.frame case final bytes?)
+                        if (remote.frame case final bytes?
+                            when !remote.privatePage)
                           ClipOval(
                             child: Image.memory(
                               bytes,
@@ -318,12 +413,20 @@ class BrowserView extends StatefulWidget {
 }
 
 class _BrowserViewState extends State<BrowserView> {
-  late Remote r = widget.remote ?? Remote(widget.api);
+  late final Remote original = widget.remote ?? Remote(widget.api);
+  Remote get r => original.tabs?.active ?? original;
+  void switched() {
+    input.clear();
+    private = true;
+    if (mounted) setState(() {});
+  }
+
   final input = TextEditingController();
   bool private = true;
   @override
   void initState() {
     super.initState();
+    original.tabs?.addListener(switched);
     if (widget.remote == null) {
       r.start(null, widget.initialUrl);
     }
@@ -332,7 +435,8 @@ class _BrowserViewState extends State<BrowserView> {
   @override
   void dispose() {
     input.dispose();
-    if (widget.remote == null) r.dispose();
+    original.tabs?.removeListener(switched);
+    if (widget.remote == null) original.dispose();
     super.dispose();
   }
 
@@ -393,6 +497,7 @@ class _BrowserViewState extends State<BrowserView> {
           padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
           child: Column(
             children: [
+              if (original.tabs case final tabs?) _TabStrip(tabs),
               Container(
                 decoration: pill(),
                 child: Row(
@@ -425,7 +530,7 @@ class _BrowserViewState extends State<BrowserView> {
                 child: Center(
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(16),
-                    child: Screen(r, manual: !r.ended),
+                    child: Screen(r, key: ObjectKey(r), manual: !r.ended),
                   ),
                 ),
               ),
@@ -436,12 +541,51 @@ class _BrowserViewState extends State<BrowserView> {
                   style: const TextStyle(fontSize: 13, color: lilac),
                 ),
               ),
-              if (r.ended)
+              if (r.credential != null)
+                FilledButton.tonalIcon(
+                  onPressed: () {
+                    final tab = r;
+                    showModalBottomSheet<void>(
+                      context: context,
+                      isScrollControlled: true,
+                      useSafeArea: true,
+                      builder: (ctx) => ListenableBuilder(
+                        listenable: tab,
+                        builder: (_, _) => SingleChildScrollView(
+                          padding: EdgeInsets.fromLTRB(
+                            14,
+                            12,
+                            14,
+                            MediaQuery.viewInsetsOf(ctx).bottom + 20,
+                          ),
+                          child: tab.credential == null
+                              ? TextButton(
+                                  onPressed: () => Navigator.pop(ctx),
+                                  child: Text(
+                                    tab.outcome.isEmpty ? '닫기' : tab.outcome,
+                                  ),
+                                )
+                              : CredentialCard(
+                                  tab,
+                                  key: ValueKey(tab.credential!['id']),
+                                ),
+                        ),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.lock_outline),
+                  label: const Text('금고로 안전하게 입력'),
+                )
+              else if (r.ended)
                 TextButton(
-                  onPressed: () => Navigator.pushReplacement(
-                    context,
-                    MaterialPageRoute(builder: (_) => BrowserView(widget.api)),
-                  ),
+                  onPressed: () => original.tabs != null
+                      ? original.tabs!.open()
+                      : Navigator.pushReplacement(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => BrowserView(widget.api),
+                          ),
+                        ),
                   child: const Text('새 브라우저 열기'),
                 )
               else
@@ -594,6 +738,10 @@ class _VaultViewState extends State<VaultView> {
   }
 
   Future<void> fill(Json item) async {
+    if (item['purpose'] != null) {
+      toast(context, '사이트의 보안 입력 카드에서 이 값을 선택해 주세요.');
+      return;
+    }
     String? field;
     if (item['kind'] == 'login') {
       field = await showModalBottomSheet<String>(
@@ -706,6 +854,8 @@ class _VaultViewState extends State<VaultView> {
                 subtitle: Text(
                   origin.isEmpty
                       ? i['origin']
+                      : i['purpose'] != null
+                      ? '보안 입력 카드에서 사용'
                       : i['kind'] == 'login'
                       ? '아이디 또는 비밀번호 입력'
                       : i['kind'] == 'value'

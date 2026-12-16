@@ -66,10 +66,10 @@ class _ChatState extends State<Chat> {
   final input = TextEditingController(), scroll = ScrollController();
   final messages = <Json>[];
   bool busy = false;
-  Remote? remote;
+  late final browsers = BrowserTabs(api);
   final shells = ShellHub();
   late final jobs = JobBoard(api);
-  int browserMessage = -1;
+
   TaskNotifications? notifications;
   @override
   void initState() {
@@ -100,7 +100,7 @@ class _ChatState extends State<Chat> {
     notifications?.dispose();
     jobs.dispose();
     shells.dispose();
-    remote?.dispose();
+    browsers.dispose();
     input.dispose();
     scroll.dispose();
     super.dispose();
@@ -147,7 +147,13 @@ class _ChatState extends State<Chat> {
 
   Future<void> openCall() async {
     final session = CallSession();
-    await push(VoiceView(api, session, CallTools(api, shells, jobs, trackJob)));
+    await push(
+      VoiceView(
+        api,
+        session,
+        CallTools(api, shells, jobs, trackJob, tabs: browsers),
+      ),
+    );
     session.finish();
     if (!session.connected || !mounted) return;
     try {
@@ -163,7 +169,6 @@ class _ChatState extends State<Chat> {
       messages.add(entry);
       if (messages.length > 80) {
         messages.removeAt(0);
-        if (browserMessage >= 0) browserMessage--;
       }
     });
     api.prefs.setString('chat', jsonEncode(messages));
@@ -171,7 +176,9 @@ class _ChatState extends State<Chat> {
   }
 
   Future<void> submit(String text) async {
-    if (busy || text.trim().isEmpty) return;
+    if (busy || browsers.active?.credential != null || text.trim().isEmpty) {
+      return;
+    }
     input.clear();
     FocusScope.of(context).unfocus();
     busy = true;
@@ -190,21 +197,12 @@ class _ChatState extends State<Chat> {
         return;
       }
       if (res['task'] != null) {
-        remote?.stop();
-        final r = Remote(api);
-        setState(() {
-          remote = r;
-          browserMessage = messages.length - 1;
-        });
+        final task = res['task'] as Json;
+        final r = browsers.open(task: task, newTab: task['newTab'] == true);
         bottom();
-        r.start(res['task']);
-        final obs = await r.result.future.timeout(
-          const Duration(seconds: 40),
-          onTimeout: () => '',
-        );
-        if (!mounted) return;
+        final obs = await r.navigate(task);
+        if (!mounted || r.privatePage) return;
         if (obs.isEmpty) {
-          r.stop();
           add(false, '브라우저에서 결과를 읽지 못했어요. 다른 검색어나 주소로 다시 시도해 주세요.');
           return;
         }
@@ -242,9 +240,15 @@ class _ChatState extends State<Chat> {
     }
   }
 
+  Future<void> openBrowser([String? url]) async {
+    final tab = browsers.open(url: url);
+    await push(BrowserView(api, remote: tab));
+    if (mounted) bottom();
+  }
+
   void openConnections() => push(
     Connectors(api, (url) async {
-      await push(BrowserView(api, initialUrl: url));
+      await openBrowser(url);
     }),
   );
   void profile() => showModalBottomSheet(
@@ -306,7 +310,7 @@ class _ChatState extends State<Chat> {
   List<Widget> links() => [
     for (final row in <(IconData, String, VoidCallback)>[
       (CupertinoIcons.compass, '둘러보기', explore),
-      (CupertinoIcons.globe, '클라우드 브라우저', () => push(BrowserView(api))),
+      (CupertinoIcons.globe, '클라우드 브라우저', () => openBrowser()),
       (
         CupertinoIcons.chevron_left_slash_chevron_right,
         '인스턴트 셸',
@@ -629,22 +633,13 @@ class _ChatState extends State<Chat> {
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                       ),
-                                      onPressed: () => push(
-                                        BrowserView(
-                                          api,
-                                          initialUrl: cite['url'],
-                                        ),
-                                      ),
+                                      onPressed: () => openBrowser(cite['url']),
                                     ),
                                 ],
                               ),
                             ),
-                          if (i == browserMessage && remote != null)
-                            Arrive(
-                              BrowserActivity(remote!),
-                              key: ObjectKey(remote),
-                            ),
                         ],
+                        BrowserHistory(browsers, key: ObjectKey(browsers)),
                         if (busy)
                           Arrive(
                             message(context, '', false, child: const Dots()),
@@ -673,7 +668,28 @@ class _ChatState extends State<Chat> {
               ],
             ),
           ),
-          composer(),
+          ListenableBuilder(
+            listenable: browsers,
+            child: composer(),
+            builder: (_, child) {
+              final tab = browsers.active;
+              if (tab == null) return child!;
+              return ListenableBuilder(
+                listenable: tab,
+                child: child,
+                builder: (_, composer) => tab.credential == null
+                    ? composer!
+                    : SafeArea(
+                        top: false,
+                        child: TextButton.icon(
+                          onPressed: bottom,
+                          icon: const Icon(Icons.shield_outlined, size: 18),
+                          label: const Text('보안 입력 중에는 채팅 전송이 잠겨요'),
+                        ),
+                      ),
+              );
+            },
+          ),
         ],
       ),
     ),
