@@ -106,7 +106,19 @@ test("voice preset and instructions are scoped to each new session", async () =>
     },
   };
   await voice(env);
-  await voice(env, { voice: "cedar", instructions: "존댓말로" });
+  const gated = await voice(env, {
+    voice: "cedar",
+    instructions: "존댓말로",
+    turnPolicy: "transcript-v1",
+  });
+  assert.equal(gated.manualTurns, true);
+  assert.equal(sessions[0].audio.input.turn_detection, undefined);
+  assert.deepEqual(sessions[1].audio.input.turn_detection, {
+    type: "semantic_vad",
+    eagerness: "medium",
+    create_response: false,
+    interrupt_response: false,
+  });
   await voice(env, { voice: "unknown" });
   assert.deepEqual(
     sessions.map((s) => s.audio.output.voice),

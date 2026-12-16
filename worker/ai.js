@@ -26,6 +26,8 @@ function preferences(body) {
     : "";
 }
 export async function voice(env, body = {}) {
+  // Older clients expect automatic replies and must not be switched mid-upgrade.
+  const manualTurns = body.turnPolicy === "transcript-v1";
   const selected = voices.has(body.voice) ? body.voice : "shimmer";
   const style =
     selected === "shimmer"
@@ -49,6 +51,17 @@ export async function voice(env, body = {}) {
               " 음성에서는 도구를 사용할 수 없어.",
             audio: {
               input: {
+                ...(manualTurns
+                  ? {
+                      turn_detection: {
+                        type: "semantic_vad",
+                        eagerness: "medium",
+                        create_response: false,
+                        interrupt_response: false,
+                      },
+                      noise_reduction: { type: "near_field" },
+                    }
+                  : {}),
                 transcription: {
                   model: "gpt-4o-mini-transcribe",
                   language: "ko",
@@ -64,7 +77,11 @@ export async function voice(env, body = {}) {
   );
   const data = await response.json();
   if (!response.ok || !data.value) throw Error("voice");
-  return { value: data.value, expires_at: data.expires_at };
+  return {
+    value: data.value,
+    expires_at: data.expires_at,
+    ...(manualTurns ? { manualTurns } : {}),
+  };
 }
 const routing = `먼저 사용자가 원하는 결과, 필요한 정보와 행동을 판단해. 아래 경로 중 가장 간단하고 충분한 방법을 선택해.
 1. 변하지 않는 개념 설명, 대화, 계산, 창작, 주어진 글 요약은 도구 없이 바로 답해. 목적어나 조건이 없으면 짧게 되물어.
