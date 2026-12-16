@@ -110,15 +110,11 @@ class _ExploreState extends State<Explore> {
   String filter = '추천';
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(),
+    appBar: AppBar(title: const Text('둘러보기')),
     body: ListView(
       padding: const EdgeInsets.symmetric(horizontal: 20),
       children: [
-        const Text(
-          '둘러보기',
-          style: TextStyle(fontSize: 27, fontWeight: FontWeight.w700),
-        ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 8),
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           child: Row(

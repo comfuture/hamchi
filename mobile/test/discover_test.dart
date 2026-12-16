@@ -80,6 +80,27 @@ void main() {
     expect(draft, '백그라운드 작업으로 ${taskIdeas.last.$5}');
     expect(t.takeException(), isNull);
   });
+  testWidgets('Explore keeps its title in the app bar while the list scrolls', (
+    t,
+  ) async {
+    await t.pumpWidget(const MaterialApp(home: Explore()));
+    final title = find.descendant(
+      of: find.byType(AppBar),
+      matching: find.text('둘러보기'),
+    );
+    expect(title, findsOneWidget);
+    final position = t.getTopLeft(title);
+    await t.scrollUntilVisible(
+      find.text(ideas.last.$3),
+      400,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await t.pumpAndSettle();
+    expect(find.text(ideas.first.$3), findsNothing);
+    expect(title.hitTestable(), findsOneWidget);
+    expect(t.getTopLeft(title), position);
+    expect(find.text('둘러보기'), findsOneWidget);
+  });
   testWidgets('typing animation and floating avatar release their tickers', (
     t,
   ) async {
