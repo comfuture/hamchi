@@ -47,10 +47,12 @@ flutter run --dart-define=WORKER=your-worker.example.com
 
 ### Android 작업 알림 구성
 
-첫 백그라운드 작업에서 알림 권한을 요청합니다. 앱을 다시 열 때 권한과 Firebase 설치 ID을 확인합니다. Worker는 기기 서명이 있는 요청만 받고, 설치별 Vault에 설치 ID을 암호화해 저장합니다. 앱이 백그라운드에 있는 동안 작업이 완료되거나 실패하면 Android 시스템 알림을 보냅니다. 작업 내용은 알림에 담지 않습니다. 알림을 탭하면 해당 설치의 서명으로 작업 기록을 조회합니다.
+Android에서 첫 백그라운드 작업을 시작할 때 알림 권한을 요청합니다. 설정에서 직접 알림을 켰다면 앱을 다시 열면 됩니다. 앱은 실행하거나 화면으로 돌아올 때 권한과 Firebase 설치 ID를 확인합니다. Worker는 기기 서명을 검증하고 설치별 Vault에 설치 ID를 암호화해 저장합니다.
 
-- Firebase에서 Android 패키지 `kim.changkyun.hamchi`를 등록하고 `mobile/android/app/google-services.json`을 로컬에 둡니다.
-- [FCM HTTP v1](https://firebase.google.com/docs/cloud-messaging/send/v1-api)을 활성화하고 메시지 발송 권한이 있는 서비스 계정 JSON을 `worker`에서 `npx wrangler secret put FCM_SERVICE_ACCOUNT`의 표준 입력으로 등록합니다. 발송용 키는 앱과 저장소에 넣지 않습니다.
+앱이 백그라운드에 있을 때 작업이 완료되거나 실패하면 ‘작업 완료’ 채널로 알림을 받습니다. 알림에는 작업 내용을 담지 않습니다. 알림을 누르면 해당 설치의 서명으로 작업 기록을 조회합니다.
+
+- Firebase에서 Android 패키지 `kim.changkyun.hamchi`를 등록합니다. 개발 앱을 함께 설치하는 경우 `kim.changkyun.hamchi.debug`도 등록한 후 두 패키지가 포함된 `google-services.json`을 `mobile/android/app/`에 둡니다.
+- [FCM HTTP v1](https://firebase.google.com/docs/cloud-messaging/send/v1-api)을 활성화하고 `cloudmessaging.messages.create` 권한이 있는 전용 서비스 계정의 JSON을 `worker`에서 `npx wrangler secret put FCM_SERVICE_ACCOUNT`의 표준 입력으로 등록합니다. 발송용 키는 앱과 저장소에 넣지 않습니다.
 - 설정이 없으면 푸시 없이 실행됩니다. iOS의 원격 알림은 아직 연결하지 않았습니다.
 
 ## 커넥터와 Cloud Vault

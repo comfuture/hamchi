@@ -11,6 +11,7 @@ class TaskNotifications with WidgetsBindingObserver {
   String get _permissionAsked => 'task_notifications.v1.${api.owner}';
   bool _closed = false;
   bool _syncing = false;
+  bool _pendingTask = false;
   String? _lastFid;
 
   Future<void> start() async {
@@ -33,15 +34,22 @@ class TaskNotifications with WidgetsBindingObserver {
   }
 
   Future<void> sync({bool newTask = false}) async {
-    if (_closed || _syncing) return;
+    if (_closed) return;
+    if (_syncing) {
+      _pendingTask |= newTask;
+      return;
+    }
     final asked = api.prefs.getBool(_permissionAsked) ?? false;
-    if (!asked && !newTask) return;
+    final prompt = !asked && newTask;
     _syncing = true;
     try {
       // null means Firebase isn't configured or Play Services isn't ready.
       // Empty means notifications were denied or disabled by the user.
-      final fid = await _channel.invokeMethod<String>('fid', !asked);
+      final fid = await _channel.invokeMethod<String>('fid', prompt);
       if (_closed || fid == null) return;
+      // A user can enable notifications from Android settings before the
+      // first job. Checking on launch must never request the permission.
+      if (!asked && !prompt && fid.isEmpty) return;
       if (!asked) await api.prefs.setBool(_permissionAsked, true);
       if (fid == _lastFid) return;
       final result = await api.post('/messaging', {'fid': fid});
@@ -50,6 +58,10 @@ class TaskNotifications with WidgetsBindingObserver {
       // Try again on resume, without logging any registration information.
     } finally {
       _syncing = false;
+      if (_pendingTask) {
+        _pendingTask = false;
+        await sync(newTask: true);
+      }
     }
   }
 

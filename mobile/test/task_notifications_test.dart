@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hamchi/api.dart';
@@ -43,7 +45,7 @@ void main() {
       addTearDown(notices.dispose);
       await notices.start();
       expect(opened, ['job']);
-      expect(asks, isEmpty);
+      expect(asks, [false]);
       await notices.sync(newTask: true);
       expect(api.ids, isEmpty);
       current = 'first';
@@ -53,8 +55,60 @@ void main() {
       await notices.sync();
       current = '';
       await notices.sync(newTask: true);
-      expect(asks, [true, true, false, false, false]);
+      expect(asks, [false, true, true, false, false, false]);
       expect(api.ids, ['first', 'next', '']);
     },
   );
+
+  testWidgets('Android settings opt-in syncs on resume without a prompt', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final api = _Device(await SharedPreferences.getInstance());
+    final notices = TaskNotifications(api, (_) {});
+    addTearDown(notices.dispose);
+    var value = '';
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      if (call.method == 'initial') return null;
+      expect(call.arguments, false);
+      return value;
+    });
+    await notices.start();
+    expect(api.ids, isEmpty);
+    value = 'enabled';
+    await notices.sync();
+    await notices.sync(newTask: true);
+    value = '';
+    await notices.sync();
+    expect(api.ids, ['enabled', '']);
+  });
+
+  testWidgets('first job during launch still requests permission once', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final api = _Device(await SharedPreferences.getInstance());
+    final notices = TaskNotifications(api, (_) {});
+    addTearDown(notices.dispose);
+    final initialCheck = Completer<String>();
+    final asks = <bool>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      if (call.method == 'initial') return null;
+      asks.add(call.arguments as bool);
+      return asks.last ? 'enabled' : await initialCheck.future;
+    });
+    final starting = notices.start();
+    await tester.pump();
+    expect(asks, [false]);
+    await notices.sync(newTask: true);
+    await notices.sync(newTask: true);
+    initialCheck.complete('');
+    await starting;
+    expect(asks, [false, true]);
+    expect(api.ids, ['enabled']);
+  });
 }

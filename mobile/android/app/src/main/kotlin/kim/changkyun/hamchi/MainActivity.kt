@@ -1,6 +1,7 @@
 package kim.changkyun.hamchi
 
 import android.app.NotificationManager
+import android.app.NotificationChannel
 import android.content.Intent
 import android.os.Build
 import com.google.android.play.core.integrity.IntegrityManagerFactory
@@ -44,6 +45,15 @@ class MainActivity : FlutterActivity() {
             result.success(null)
             return
         }
+        if (Build.VERSION.SDK_INT >= 26) {
+            val manager = getSystemService(NotificationManager::class.java)
+            val channel = NotificationChannel("tasks", "작업 완료", NotificationManager.IMPORTANCE_DEFAULT)
+            manager.createNotificationChannel(channel)
+            if (manager.getNotificationChannel(channel.id)?.importance == NotificationManager.IMPORTANCE_NONE) {
+                result.success("")
+                return
+            }
+        }
         if (prompt && Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != 0 &&
             notificationPermission == null) {
@@ -58,7 +68,14 @@ class MainActivity : FlutterActivity() {
         FirebaseMessaging.getInstance().register()
             .onSuccessTask { FirebaseInstallations.getInstance().id }
             .addOnCompleteListener {
-                result.success(if (it.isSuccessful) it.result else null)
+                if (it.isSuccessful) {
+                    result.success(it.result)
+                } else {
+                    val reason = it.exception?.let { e -> e.cause ?: e }
+                    val code = reason?.message?.takeIf { text -> text.matches(Regex("[A-Z_]{3,48}")) }
+                    android.util.Log.w("HamchiPush", "Registration failed: ${reason?.javaClass?.simpleName} ${code.orEmpty()}")
+                    result.success(null)
+                }
             }
     }
 
