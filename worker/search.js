@@ -1,9 +1,13 @@
-// Only public search terms go to Ceramic. Never include messages or preferences.
+// Choose by the public query only. Never forward chat history or preferences.
+// Ceramic can reject Hangul-only queries and ignore Hangul in mixed searches.
+export const searchLanguage =
+  "한국어로 요청한 공개 웹 검색은 핵심어에 한글을 유지하세요. 영어 자료를 요청하면 영어 검색어를 쓰세요.";
 export async function lookup(env, query) {
+  const terms = query.trim().slice(0, 800);
   const response = await env.AI.websearch({
     gatewayId: "default",
-    provider: "ceramic",
-    query: query.trim().slice(0, 800),
+    provider: /\p{Script=Hangul}/u.test(terms) ? "linkup" : "ceramic",
+    query: terms,
     limit: 5,
   });
   if (response.status === 402) {

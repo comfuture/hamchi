@@ -252,7 +252,7 @@ test("only capable calls receive Live backend function schemas", async () => {
   assert.doesNotMatch(session.instructions, /도구를 사용할 수 없어/);
 });
 
-test("Ceramic is billed separately and citations can only select returned HTTPS pages", async () => {
+test("Linkup is billed separately and citations can only select returned HTTPS pages", async () => {
   let summaries = 0;
   const env = mockModel((req) => {
     summaries++;
@@ -269,7 +269,7 @@ test("Ceramic is billed separately and citations can only select returned HTTPS 
   });
   env.AI.websearch = async (request) => {
     assert.deepEqual(request, {
-      provider: "ceramic",
+      provider: "linkup",
       gatewayId: "default",
       query: "달",
       limit: 5,
@@ -311,4 +311,58 @@ test("empty, failed or ungrounded searches do not trigger a second paid lookup",
     });
   assert.doesNotMatch((await search(env, "q")).text, /unverified/);
   assert.equal(calls, 1);
+});
+
+test("route by public terms across agent chat, voice and tasks without rewriting or double billing", async () => {
+  const requests = [];
+  const env = mockModel((req) => {
+    if (req.input[0].content.includes("workload")) {
+      assert.match(req.input[0].content, /한글을 유지/);
+      return message(
+        JSON.stringify({
+          workload: "single",
+          steps: [{ type: "search", query: "Flutter 설치" }],
+        }),
+      );
+    }
+    return message(JSON.stringify({ answer: "근거", sources: [1] }));
+  });
+  env.AI.websearch = async (request) => {
+    requests.push(request);
+    return Response.json({
+      items: [
+        { title: "docs", url: "https://example.org/docs", description: "설치" },
+      ],
+    });
+  };
+  const agent = await chat(env, {
+    agent: true,
+    messages: [{ role: "user", content: "Flutter 설치를 검색해 줘" }],
+  });
+  assert.equal(agent.mode, "search");
+  await chat(env, { tool: "public_search", query: " 서울시청 주소 " });
+  await chat(env, {
+    tool: "public_search",
+    query: "Cloudflare Durable Objects",
+    instructions: "한글로 답해 주세요",
+  });
+  await taskSearch(env, "달".normalize("NFD"));
+  await taskSearch(env, "Moon rotation");
+  assert.deepEqual(
+    requests.map(({ provider, query }) => [provider, query]),
+    [
+      ["linkup", "Flutter 설치"],
+      ["linkup", "서울시청 주소"],
+      ["ceramic", "Cloudflare Durable Objects"],
+      ["linkup", "달".normalize("NFD")],
+      ["ceramic", "Moon rotation"],
+    ],
+  );
+  for (const req of requests)
+    assert.deepEqual(Object.keys(req).sort(), [
+      "gatewayId",
+      "limit",
+      "provider",
+      "query",
+    ]);
 });

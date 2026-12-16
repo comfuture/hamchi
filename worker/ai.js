@@ -1,4 +1,4 @@
-import { lookup, evidence } from "./search.js";
+import { lookup, evidence, searchLanguage } from "./search.js";
 import { openai, respond, jsonResponse, textModel } from "./openai.js";
 export const politeSpeech =
   "사용자에게 하는 모든 말은 처음부터 끝까지 정중한 한국어 존댓말로 하세요. 짧은 맞장구, 감탄, 혼잣말, 도구 실행 안내와 결과에도 반말이나 반존대를 섞지 마세요. ‘아 그랬구나!’, ‘그렇구나’, ‘알겠어’ 같은 추임새는 생략하고 바로 본론을 말씀하세요. 공감이 꼭 필요할 때만 ‘그러셨군요.’처럼 완결된 존댓말을 쓰세요. 사용자가 반말을 해도 따라 하지 마세요.";
@@ -108,7 +108,8 @@ const sites = ["web", "wiki", "github", "npm", "naver"];
 const tools = [
   tool(
     "public_search",
-    "웹 자료 조사, 시의성 있는 질문 및 출처 확인. 검색 의도를 보존한 독립적인 질문을 작성한다.",
+    "웹 자료 조사, 시의성 있는 질문 및 출처 확인. 검색 의도를 보존한 독립적인 질문을 작성한다. " +
+      searchLanguage,
     { query: { type: "string" } },
   ),
   tool("browse", "사용자가 원한 화면 열기 또는 사이트 안에서 직접 검색하기.", {
@@ -297,7 +298,7 @@ function measured(result, response) {
   return response;
 }
 async function planChat(env, body, messages) {
-  messages[0].content += "\n" + planning;
+  messages[0].content += "\n" + planning + "\n" + searchLanguage;
   const result = await jsonResponse(env, messages);
   const decision = routePlan(JSON.parse(result.text), messages.at(-1).content);
   return measured(
