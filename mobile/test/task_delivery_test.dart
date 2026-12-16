@@ -70,6 +70,7 @@ void main() {
       await t.pump();
       expect(t.takeException(), isNull);
       await t.pumpWidget(const SizedBox());
+      api.memory.dispose();
     },
   );
 
@@ -107,6 +108,7 @@ void main() {
       expect(find.byKey(const ValueKey('answer-b')), findsOneWidget);
       expect(find.byKey(const ValueKey('answer-unrelated')), findsNothing);
       await t.pumpWidget(const SizedBox());
+      api.memory.dispose();
     },
   );
 }

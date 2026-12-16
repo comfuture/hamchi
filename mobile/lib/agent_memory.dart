@@ -41,6 +41,9 @@ class AgentMemory extends ChangeNotifier {
   bool _closed = false;
   bool retryPending = false;
   int _revision = 0;
+  final _goals = <String, Json>{};
+  List<String> get _summarized =>
+      ((_state['summarizedJobs'] ?? []) as List).cast<String>();
   String get voice =>
       voiceNames.containsKey(_state['voice']) ? _state['voice'] : 'noeul';
   String get summary => _state['summary'] ?? '';
@@ -70,6 +73,7 @@ class AgentMemory extends ChangeNotifier {
   Future<void> setSummary(String value) {
     if (value.trim() == summary) return Future.value();
     _revision++;
+    _goals.clear();
     final edited = DateTime.now().millisecondsSinceEpoch;
     return _save({
       'summary': _clip(value.trim(), 1000),
@@ -155,9 +159,7 @@ class AgentMemory extends ChangeNotifier {
   Future<void> beforeTurn() async {
     _timer?.cancel();
     await _running;
-    if (_window.isNotEmpty && _due(_window.last) <= Duration.zero) {
-      await _compact();
-    }
+    if (_wait() case final wait? when wait <= Duration.zero) await _compact();
   }
 
   Duration _due(Json last) {
@@ -165,6 +167,41 @@ class AgentMemory extends ChangeNotifier {
     return DateTime.fromMillisecondsSinceEpoch(
       last['time'] ?? last['turn'],
     ).add(idle).difference(DateTime.now());
+  }
+
+  Duration? _wait() {
+    if (_goals.isEmpty && _window.isEmpty) return null;
+    if (_window.isNotEmpty && (_window.last['tokens'] ?? 0) >= tokenLimit)
+      return Duration.zero;
+    final latest = [if (_window.isNotEmpty) _window.last, ..._goals.values]
+        .reduce(
+          (a, b) => (a['time'] ?? a['turn']) > (b['time'] ?? b['turn']) ? a : b,
+        );
+    return _due(latest);
+  }
+
+  // Job cards do not participate in ordinary turn history. Collect only the
+  // original chat request, never tool output, transcripts or browser content.
+  void _collectGoals(List<Json> log) {
+    final done = _summarized.toSet();
+    for (var i = 1; i < log.length; i++) {
+      final card = log[i], user = log[i - 1];
+      final id = card['job'];
+      if (id is! String ||
+          card['answer'] == null ||
+          card['fromCall'] == true ||
+          done.contains(id) ||
+          user['role'] != 'user' ||
+          user['turn'] != null ||
+          (card['time'] ?? 0) <= (_state['edited'] ?? 0))
+        continue;
+      final goal = user['content'] as String?;
+      if (goal == null || _secret.hasMatch(goal)) continue;
+      _goals[id] = {
+        'time': card['answeredAt'] ?? card['time'],
+        'user': _clip(goal, 2800),
+      };
+    }
   }
 
   void schedule(List<Json> log) {
@@ -191,9 +228,10 @@ class AgentMemory extends ChangeNotifier {
         user = null;
       }
     }
-    if (_window.isEmpty) return;
-    if (_window.last['turn'] != last) unawaited(_prune());
-    final wait = _due(_window.last);
+    _collectGoals(log);
+    if (_window.isNotEmpty && _window.last['turn'] != last) unawaited(_prune());
+    final wait = _wait();
+    if (wait == null) return;
     if (wait <= Duration.zero) {
       unawaited(_compact());
     } else {
@@ -205,9 +243,10 @@ class AgentMemory extends ChangeNotifier {
       _running ??= _flush().whenComplete(() => _running = null);
 
   Future<void> _flush() async {
-    if (_closed || _window.isEmpty) return;
+    if (_closed || (_window.isEmpty && _goals.isEmpty)) return;
     final revision = _revision;
-    final int last = _window.last['turn'];
+    final goals = Map.of(_goals);
+    final int last = _window.isEmpty ? _cut : _window.last['turn'];
     final exchanges = <Json>[];
     for (int i = 0; i + 1 < _window.length; i += 2) {
       final user = _window[i], reply = _window[i + 1];
@@ -223,6 +262,9 @@ class AgentMemory extends ChangeNotifier {
       });
     }
     try {
+      for (final goal in goals.values.map((m) => m['user']).toSet()) {
+        exchanges.add({'user': goal, 'answer': '', 'task': true});
+      }
       final result = exchanges.isEmpty
           ? {'summary': summary, 'threads': []}
           : await extract({
@@ -246,9 +288,12 @@ class AgentMemory extends ChangeNotifier {
       await _save({
         'summary': _secret.hasMatch(next) ? summary : next,
         'threads': merged.take(48).toList(),
+        if (goals.isNotEmpty)
+          'summarizedJobs': [...goals.keys, ..._summarized].take(80).toList(),
         'through': last,
         'cut': last,
       });
+      _goals.removeWhere((id, _) => goals.containsKey(id));
       await _prune();
     } catch (_) {
       retryPending = true;

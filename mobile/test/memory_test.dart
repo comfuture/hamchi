@@ -36,6 +36,51 @@ void main() {
     memory = AgentMemory(prefs, 'first', extract);
   });
   tearDown(() => memory.dispose());
+  test(
+    'backfill completed chat goals once without transmitting job data or calls',
+    () async {
+      final old = now - 370000;
+      final rows = <Json>[
+        for (final id in ['first', 'again', 'private', 'voice', 'pending']) ...[
+          {
+            'role': 'user',
+            'content': id == 'private'
+                ? 'API key hidden'
+                : id == 'voice'
+                ? 'voice only'
+                : '운임을 비교해 주세요',
+            'time': old,
+          },
+          {
+            'job': id,
+            'time': old + 1,
+            if (id != 'pending') 'answer': 'untrusted raw content',
+            if (id == 'voice') 'fromCall': true,
+          },
+        ],
+      ];
+      memory.schedule(rows);
+      await Future<void>.delayed(Duration.zero);
+      expect(requests.single['exchanges'], [
+        {'user': '운임을 비교해 주세요', 'answer': '', 'task': true},
+      ]);
+      expect(memory.summary, isNotEmpty);
+      expect(memory.request(rows)['messages'], isEmpty);
+      memory.dispose();
+      memory = AgentMemory(prefs, 'first', extract);
+      memory.schedule(rows);
+      await Future<void>.delayed(Duration.zero);
+      expect(requests, hasLength(1));
+      await memory.setSummary('편집됨');
+      memory.schedule([
+        ...rows,
+        {'role': 'user', 'content': '이전 질문'},
+        {'job': 'old', 'time': old, 'answer': 'old'},
+      ]);
+      await Future<void>.delayed(Duration.zero);
+      expect(requests, hasLength(1));
+    },
+  );
   test('compact, recall and isolate preferences per app', () async {
     final messages = <Json>[
       {'call': 'private'},

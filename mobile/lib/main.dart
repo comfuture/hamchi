@@ -92,10 +92,14 @@ class ChatState extends State<Chat> {
     setState(() {
       for (final m in messages) {
         final answer = answers[m['job']];
-        if (answer != null) m['answer'] ??= answer;
+        if (answer != null && m['answer'] == null) {
+          m['answer'] = answer;
+          m['answeredAt'] = DateTime.now().millisecondsSinceEpoch;
+        }
       }
     });
     api.prefs.setString('chat', jsonEncode(messages));
+    if (!busy) api.memory.schedule(messages);
   }
 
   Json? _notificationTarget;
@@ -178,6 +182,7 @@ class ChatState extends State<Chat> {
     lifecycle = AppLifecycleListener(
       onResume: () {
         if (pendingJobs().isNotEmpty) jobs.refresh();
+        if (!busy) api.memory.schedule(messages);
       },
     );
     if (messages.any((m) => m['job'] != null)) jobs.refresh();
@@ -227,10 +232,14 @@ class ChatState extends State<Chat> {
     });
   }
 
-  void trackJob(String id) {
+  void trackJob(String id, {bool fromCall = false}) {
     if (!mounted) return;
     unawaited(notifications?.sync(newTask: true));
-    append({'job': id, 'time': DateTime.now().millisecondsSinceEpoch});
+    append({
+      'job': id,
+      if (fromCall) 'fromCall': true,
+      'time': DateTime.now().millisecondsSinceEpoch,
+    });
     jobs.track(id);
   }
 
@@ -244,7 +253,7 @@ class ChatState extends State<Chat> {
           api,
           shells,
           jobs,
-          trackJob,
+          (id) => trackJob(id, fromCall: true),
           tabs: browsers,
           tableColumns: replyColumns(context),
         ),
