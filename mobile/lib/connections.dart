@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'api.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'style.dart';
 
 const labels = {'login': '사이트 로그인', 'api': 'API', 'mcp': 'MCP'};
@@ -16,7 +17,8 @@ Future<bool> addConnection(
 }
 
 class _Editor extends StatefulWidget {
-  const _Editor(this.api, this.origin);
+  const _Editor(this.api, this.origin, [this.provider]);
+  final Json? provider;
   final Api api;
   final String? origin;
   @override
@@ -24,9 +26,12 @@ class _Editor extends StatefulWidget {
 }
 
 class _EditorState extends State<_Editor> {
-  String kind = 'login';
-  late final site = TextEditingController(text: widget.origin);
-  final label = TextEditingController(),
+  late String kind = widget.provider == null ? 'login' : 'api';
+  bool anonymous = false;
+  late final site = TextEditingController(
+    text: widget.provider?['endpoint'] ?? widget.origin,
+  );
+  late final label = TextEditingController(text: widget.provider?['label']),
       user = TextEditingController(),
       secret = TextEditingController();
   bool saving = false;
@@ -51,7 +56,7 @@ class _EditorState extends State<_Editor> {
       toast(context, '쿼리와 인증 정보가 없는 HTTPS 주소를 입력해 주세요.');
       return;
     }
-    if (secret.text.trim().isEmpty ||
+    if (!anonymous && secret.text.trim().isEmpty ||
         kind == 'login' && account.isEmpty ||
         label.text.trim().isEmpty) {
       toast(context, '모든 항목을 입력해 주세요.');
@@ -63,14 +68,17 @@ class _EditorState extends State<_Editor> {
         'op': 'save',
         'kind': kind,
         'label': label.text.trim(),
-        'username': account,
-        'secret': secret.text,
+        if (kind == 'login') 'username': account,
+        if (!anonymous) 'secret': secret.text,
+        if (anonymous) 'anonymous': true,
+        if (kind != 'login') 'verify': true,
+        if (widget.provider != null) 'provider': widget.provider!['id'],
         'endpoint': uri.toString(),
       });
       if (mounted) Navigator.pop(context, true);
     } catch (_) {
       if (mounted) {
-        toast(context, '저장하지 못했어요. 기기 등록과 주소를 확인해 주세요.');
+        toast(context, '연결하지 못했어요. 주소와 인증 정보, 접근 권한을 확인해 주세요.');
         setState(() => saving = false);
       }
     }
@@ -110,7 +118,7 @@ class _EditorState extends State<_Editor> {
         child: ListView(
           padding: const EdgeInsets.all(18),
           children: [
-            if (widget.origin == null)
+            if (widget.origin == null && widget.provider == null)
               SegmentedButton<String>(
                 showSelectedIcon: false,
                 segments: [
@@ -120,6 +128,7 @@ class _EditorState extends State<_Editor> {
                 selected: {kind},
                 onSelectionChanged: (v) => setState(() {
                   kind = v.first;
+                  anonymous = false;
                   secret.clear();
                   user.clear();
                   site.clear();
@@ -133,15 +142,32 @@ class _EditorState extends State<_Editor> {
                   ? '계정 조회용 HTTPS 주소 (GET)'
                   : 'HTTPS MCP 주소',
               site,
-              lock: widget.origin != null,
+              lock: widget.origin != null || widget.provider != null,
             ),
             if (kind == 'login') field('아이디 또는 이메일', user),
-            field(kind == 'login' ? '비밀번호' : 'Bearer 토큰', secret, hidden: true),
+            if (kind != 'login' && widget.provider == null)
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('인증 없이 연결'),
+                value: anonymous,
+                onChanged: (v) => setState(() {
+                  anonymous = v;
+                  secret.clear();
+                }),
+              ),
+            if (!anonymous)
+              field(
+                kind == 'login' ? '비밀번호' : 'Bearer 토큰',
+                secret,
+                hidden: true,
+              ),
             const SizedBox(height: 18),
             Text(
               kind == 'login'
                   ? '해당 사이트에서 자물쇠를 누르면 아이디와 비밀번호를 입력할 수 있어요.'
-                  : '연결 확인을 누르면 지정한 주소로만 토큰을 보내요.',
+                  : anonymous
+                  ? '지정한 주소의 응답을 확인한 뒤 연결해요.'
+                  : '지정한 주소에 토큰을 보내 연결을 확인해요. 인증 정보는 Cloud Vault에 따로 보관해요.',
               style: const TextStyle(color: muted, height: 1.5),
             ),
             const SizedBox(height: 10),
@@ -152,7 +178,13 @@ class _EditorState extends State<_Editor> {
             const SizedBox(height: 24),
             FilledButton(
               onPressed: saving ? null : save,
-              child: Text(saving ? '저장 중…' : 'Cloud Vault에 저장'),
+              child: Text(
+                saving
+                    ? '저장 중…'
+                    : kind == 'login'
+                    ? '로그인 정보 저장'
+                    : '확인 후 연결',
+              ),
             ),
           ],
         ),
@@ -162,7 +194,8 @@ class _EditorState extends State<_Editor> {
 }
 
 class Connectors extends StatefulWidget {
-  const Connectors(this.api, this.open, {super.key});
+  const Connectors(this.api, this.open, {this.onSkill, super.key});
+  final ValueChanged<String>? onSkill;
   final Api api;
   final Future<void> Function(String) open;
   @override
@@ -171,6 +204,8 @@ class Connectors extends StatefulWidget {
 
 class _ConnectorsState extends State<Connectors> {
   List<Json>? rows;
+  List<Json> catalog = [], skills = [];
+  String filter = '전체';
   String query = '';
   bool failed = false;
   @override
@@ -185,6 +220,8 @@ class _ConnectorsState extends State<Connectors> {
       if (mounted) {
         setState(() {
           rows = (r['items'] as List).cast<Json>();
+          catalog = ((r['providers'] as List?) ?? []).cast<Json>();
+          skills = ((r['skills'] as List?) ?? []).cast<Json>();
           failed = false;
         });
       }
@@ -237,91 +274,282 @@ class _ConnectorsState extends State<Connectors> {
     if (ok == true) await load({'op': 'delete', 'id': item['id']});
   }
 
+  Future<void> details(Json p) async {
+    final web = Uri.parse(p['web']);
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (sheet) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  brand(p),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Text(
+                      p['label'],
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Text(p['detail'], style: bold),
+              const SizedBox(height: 10),
+              Text(
+                '클라우드 브라우저에서 ${web.host} 사이트를 열어요. 로그인 화면에서 주소를 확인하고 햄치의 보안 입력창에 계정을 저장하면 연결돼요.',
+                style: const TextStyle(color: muted, height: 1.55),
+              ),
+              const SizedBox(height: 18),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: () => Navigator.pop(sheet, 'web'),
+                  icon: const Icon(Icons.language),
+                  label: const Text('웹에서 로그인'),
+                ),
+              ),
+              if (p['endpoint'] != null) ...[
+                const Divider(height: 32),
+                Text('${p['token']} · Bearer', style: bold),
+                const SizedBox(height: 6),
+                Text(
+                  '기존 액세스 토큰으로 ${Uri.parse(p['endpoint']).host}에서 계정을 확인해요.',
+                  style: const TextStyle(color: muted),
+                ),
+                TextButton.icon(
+                  onPressed: () async {
+                    if (!await launchUrl(
+                          Uri.parse(p['help']),
+                          mode: LaunchMode.externalApplication,
+                        ) &&
+                        sheet.mounted) {
+                      toast(sheet, '주소를 열 수 없어요.');
+                    }
+                  },
+                  icon: const Icon(Icons.open_in_new, size: 16),
+                  label: const Text('발급 안내'),
+                ),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.pop(sheet, 'api'),
+                    child: const Text('토큰으로 연결'),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted || choice == null) return;
+    if (choice == 'web') {
+      await widget.open(p['web']);
+    } else {
+      await Navigator.push<bool>(
+        context,
+        MaterialPageRoute(builder: (_) => _Editor(widget.api, null, p)),
+      );
+    }
+    if (mounted) await load();
+  }
+
+  Widget brand(Json p) {
+    const brands = {
+      'naver': 0xff38de81,
+      'kakao': 0xffffdc36,
+      'github': 0xffefeff4,
+      'notion': 0xfff4f3ef,
+      'slack': 0xffef9bd9,
+      'gitlab': 0xffff9966,
+    };
+    final tint = Color(
+      brands[p['id']] ??
+          [
+            0xff90baff,
+            0xffd0afff,
+            0xffffbb93,
+            0xff81d6d0,
+          ][p['label'].toString().codeUnitAt(0) % 4],
+    );
+    return Container(
+      width: 42,
+      height: 42,
+      alignment: Alignment.center,
+      decoration: pill(tint.withValues(alpha: .14), 14),
+      child: Text(
+        {'naver': 'N', 'kakao': 'K', 'github': 'GH'}[p['id']] ??
+            p['label'].toString().characters.first,
+        style: TextStyle(
+          color: tint,
+          fontWeight: FontWeight.w800,
+          fontSize: 17,
+        ),
+      ),
+    );
+  }
+
+  bool matches(String value) => value.toLowerCase().contains(query);
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('커넥터'),
-      actions: [
-        IconButton(onPressed: add, tooltip: '추가', icon: const Icon(Icons.add)),
-      ],
-    ),
-    body: ListView(
-      padding: const EdgeInsets.all(20),
-      children: [
-        if (failed)
-          TextButton(
-            onPressed: () => load(),
-            child: const Text('연결을 확인하고 다시 시도'),
-          )
-        else if (rows == null)
-          const Center(child: CircularProgressIndicator())
-        else if (rows!.isEmpty) ...[
-          const SizedBox(height: 72),
-          const Center(
-            child: PlatformSurface(
-              radius: 48,
-              child: Padding(
-                padding: EdgeInsets.all(22),
-                child: Icon(Icons.link_rounded, color: lilac, size: 38),
-              ),
-            ),
-          ),
-          const SizedBox(height: 24),
-          const Center(
-            child: Text(
-              '저장된 커넥터가 없어요',
-              style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-            ),
-          ),
-          const SizedBox(height: 10),
-          const Text(
-            '사이트 로그인이나 API·MCP 인증 정보를\n저장하면 여기에 표시돼요.',
-            style: TextStyle(color: muted, height: 1.55),
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 24),
-          Center(
-            child: FilledButton.icon(
-              onPressed: add,
-              icon: const Icon(Icons.add),
-              label: const Text('커넥터 추가'),
-            ),
-          ),
-        ] else ...[
-          TextField(
-            onChanged: (v) => setState(() => query = v.toLowerCase()),
-            decoration: const InputDecoration(
-              hintText: '이름 또는 사이트 검색',
-              prefixIcon: Icon(Icons.search),
-            ),
-          ),
-          const SizedBox(height: 20),
-          Text('저장됨  ${rows!.length}', style: bold),
-          for (final item in rows!.where(
-            (e) => '${e['label']} ${e['origin']}'.toLowerCase().contains(query),
-          ))
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: Icon(
-                item['kind'] == 'login' ? Icons.key : Icons.hub_outlined,
-                color: lilac,
-              ),
-              title: Text(item['label']),
-              subtitle: Text(
-                '${labels[item['kind']]} · ${Uri.parse(item['origin']).host}',
-              ),
-              trailing: IconButton(
-                onPressed: () => remove(item),
-                icon: const Icon(Icons.delete_outline),
-              ),
-              onTap: () => use(item),
-            ),
-          const Text(
-            '사이트는 탭해서 열고, API와 MCP는 탭해서 연결을 확인하세요.',
-            style: TextStyle(color: muted, fontSize: 13),
+  Widget build(BuildContext context) {
+    final services = catalog
+        .where(
+          (p) =>
+              (filter == '전체' || p['category'] == filter) &&
+              matches("${p['label']} ${p['id']} ${p['detail']} ${p['web']}"),
+        )
+        .toList();
+    final connected = [...rows ?? [], ...skills]
+        .cast<Json>()
+        .where(
+          (r) => matches("${r['label'] ?? r['name']} ${r['origin'] ?? ''}"),
+        )
+        .toList();
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('커넥터'),
+        actions: [
+          TextButton.icon(
+            onPressed: add,
+            icon: const Icon(Icons.add, size: 19),
+            label: const Text('직접 추가'),
           ),
         ],
-      ],
-    ),
-  );
+      ),
+      body: SafeArea(
+        child: RefreshIndicator(
+          onRefresh: load,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+            children: [
+              TextField(
+                onChanged: (q) =>
+                    setState(() => query = q.trim().toLowerCase()),
+                decoration: InputDecoration(
+                  hintText: '서비스 또는 사이트 검색',
+                  prefixIcon: const Icon(Icons.search),
+                  filled: true,
+                  fillColor: surface,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(18),
+                    borderSide: BorderSide.none,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (final category in {
+                      '전체',
+                      '연결됨',
+                      ...catalog.map((p) => p['category'] as String),
+                    })
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ChoiceChip(
+                          label: Text(category),
+                          showCheckmark: false,
+                          shape: const StadiumBorder(),
+                          selected: category == filter,
+                          onSelected: (_) => setState(() => filter = category),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              if (failed)
+                TextButton(
+                  onPressed: () => load(),
+                  child: const Text('연결을 확인하고 다시 시도'),
+                )
+              else if (rows == null)
+                const Center(child: CircularProgressIndicator())
+              else ...[
+                if ((filter == '전체' || filter == '연결됨') &&
+                    connected.isNotEmpty) ...[
+                  const SizedBox(height: 20),
+                  Text('연결됨  ${connected.length}', style: bold),
+                  for (final item in connected)
+                    if (item['name'] != null)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.auto_awesome, color: lilac),
+                        title: Text('@${item['name']}'),
+                        subtitle: const Text('스킬 · 채팅에서 사용'),
+                        onTap: () {
+                          Navigator.pop(context);
+                          widget.onSkill?.call(item['name']);
+                        },
+                      )
+                    else
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(
+                          item['kind'] == 'login'
+                              ? Icons.key
+                              : Icons.hub_outlined,
+                          color: lilac,
+                        ),
+                        title: Text(item['label']),
+                        subtitle: Text(
+                          '${labels[item['kind']]} · ${Uri.parse(item['origin']).host}',
+                        ),
+                        trailing: IconButton(
+                          onPressed: () => remove(item),
+                          icon: const Icon(Icons.delete_outline),
+                        ),
+                        onTap: () => use(item),
+                      ),
+                  const Divider(),
+                ],
+                if (services.isNotEmpty) ...[
+                  const SizedBox(height: 18),
+                  Text('서비스  ${services.length}', style: bold),
+                  const SizedBox(height: 8),
+                  for (final p in services)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: brand(p),
+                      title: Text(p['label'], style: bold),
+                      subtitle: Text(
+                        p['detail'],
+                        style: const TextStyle(color: muted, fontSize: 13),
+                      ),
+                      trailing: const Icon(Icons.chevron_right, color: muted),
+                      onTap: () => details(p),
+                    ),
+                ] else if (filter != '연결됨' || connected.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 36),
+                    child: Center(
+                      child: Text(
+                        filter == '연결됨' && query.isEmpty
+                            ? '아직 연결된 서비스가 없어요.'
+                            : '검색 결과가 없어요.',
+                        style: const TextStyle(color: muted),
+                      ),
+                    ),
+                  ),
+                OutlinedButton.icon(
+                  onPressed: add,
+                  icon: const Icon(Icons.add),
+                  label: const Text('로그인 · API · MCP 직접 추가'),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
