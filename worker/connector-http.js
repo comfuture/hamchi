@@ -91,7 +91,7 @@ async function read(r, id) {
   }
 }
 
-export async function mcp(item, operation, transport = fetch) {
+export async function mcp(item, operation, transport = fetch, policy) {
   const url = target(item);
   let session,
     version,
@@ -133,9 +133,13 @@ export async function mcp(item, operation, transport = fetch) {
       capabilities: {},
       clientInfo: { name: "Hamchi", version: "1.0" },
     });
+    const supported = policy?.versions ?? [
+      "2025-11-25",
+      "2025-06-18",
+      "2025-03-26",
+    ];
+    if (!supported.includes(init.protocolVersion)) throw Error("protocol");
     version = init.protocolVersion;
-    if (!["2025-11-25", "2025-06-18", "2025-03-26"].includes(version))
-      throw Error("protocol");
     await send("notifications/initialized", {}, true);
     const tools = [];
     let cursor;
@@ -155,6 +159,7 @@ export async function mcp(item, operation, transport = fetch) {
       cursor = result.nextCursor;
       if (!cursor) break;
     }
+    if (policy && cursor) throw Error("unknown tool");
     const cleanResult = (v) => clean(v, [...secretsOf(item), session]);
     if (!operation) {
       if (!tools.length) throw Error("empty list");
@@ -177,7 +182,13 @@ export async function mcp(item, operation, transport = fetch) {
       };
     }
     const tool = tools.find((t) => t.name === operation.name);
-    if (!tool || (!operation.approved && !safeRead(tool)))
+    if (
+      !tool ||
+      ((policy || !operation.approved) && !safeRead(tool)) ||
+      (policy &&
+        (tools.filter((t) => t.name === tool.name).length !== 1 ||
+          !policy.validate(tool.schema, operation.args)))
+    )
       throw Error("unknown tool");
     const result = await send("tools/call", {
       name: tool.name,
