@@ -177,14 +177,13 @@ export async function executePoppy(
         "[보호됨]",
       );
     let request = first.message.replace(/(?:^|\s)@poppy:\S+/iu, " ").trim();
-    if (
-      b.channel === "conversation" &&
-      ["refresh", "authorize"].includes(b.turn?.mode)
-    ) {
+    if (b.channel === "conversation" && b.turn && b.turn.mode !== "ask") {
       const saved = await vault.conversation(b.turn.root);
       if (!saved || saved.owner !== owner || saved.connector !== b.id)
         return stop(unavailable);
       request = saved.request;
+      if (b.turn.text && redact(b.turn.text) !== b.turn.text)
+        return stop("인증 정보 없이 메시지를 입력해 주세요.");
     }
     if (!request || redact(request) !== request)
       return stop("인증 정보 없이 요청할 업무를 입력해 주세요.");

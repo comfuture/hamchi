@@ -334,3 +334,276 @@ test("unknown Company roles and authors default to agent, and signed-in-only cha
   });
   assert.match(response, /로그인/);
 });
+const childId = "child_private";
+const invite = {
+  id: "invitation_1",
+  type: "user_requested",
+  reason: "직접 알려 주세요.",
+};
+const opened = {
+  id: "open_1",
+  type: "direct_opened",
+  conversation_id: childId,
+};
+const ended = { id: "end_1", type: "direct_closed", conversation_id: childId };
+const childAccepted = () =>
+  Response.json({ conversation_id: childId }, { status: 201 });
+const childPage = (events, opts) =>
+  page(events, { conversation_id: childId, ...opts });
+
+async function exchange(t, steps) {
+  const { env, start, tasks, calls, transport, fresh } = await setup(
+    (url, init, n) => steps[n - 1](),
+  );
+  t.mock.method(globalThis, "fetch", transport);
+  const run = async (job) => {
+    const workflow = Object.assign(Object.create(AgentJob.prototype), { env });
+    await workflow.run(
+      { payload: { owner, id: job } },
+      {
+        do: async (_n, opts, fn) => (fn ?? opts)(),
+      },
+    );
+    const detail = await tasks(job);
+    assert.equal(detail.status, "complete", JSON.stringify(detail.entries));
+    return detail;
+  };
+  let current = await start();
+  const root = current;
+  const first = await run(root);
+  return {
+    first,
+    calls,
+    root,
+    tasks,
+    fresh,
+    next: async (mode, extra = {}) => {
+      const job = await tasks(current, { op: "conversation", mode, ...extra });
+      assert.ok(job, mode);
+      current = job.job;
+      return run(current);
+    },
+  };
+}
+
+test("explicit acceptance is idempotent and isolates the direct exchange through restart and Company close", async (t) => {
+  const { first, next, calls, tasks, root, fresh } = await exchange(t, [
+    accepted,
+    () => page([message("parent_intro", "부모 답변"), invite]),
+    () => {
+      throw Error("lost");
+    },
+    childAccepted,
+    () => childPage([message("child_1", "직접 질문")]),
+    childAccepted,
+    () => childPage([message("child_2", "직접 답변")]),
+    () =>
+      childPage(
+        [message("child_2", "직접 답변"), message("child_3", "종료 인사")],
+        { closed: true },
+      ),
+    () =>
+      page([
+        invite,
+        opened,
+        opened,
+        ended,
+        ended,
+        message("parent_2", "다시 시작"),
+      ]),
+    () => accepted(202),
+    () => page([message("parent_3", "부모 응답")]),
+  ]);
+  assert.equal(first.conversation.invitation, invite.reason);
+  assert.equal(calls.length, 2);
+  const child = await next("accept", { text: "ignored" });
+  const request = JSON.parse(calls[2].body);
+  assert.equal(calls[2].url, endpoint);
+  assert.equal(calls[2].body, calls[3].body);
+  assert.deepEqual(request, {
+    id: request.id,
+    parent_conversation_id: id,
+    user_requested_event_id: invite.id,
+  });
+  assert.equal(child.conversation.direct, true);
+  assert.deepEqual(child.conversation.messages, [
+    { author: "company", text: "직접 질문" },
+  ]);
+  assert.doesNotMatch(
+    JSON.stringify(child),
+    /부모 답변|invitation_1|child_private|private-thread/,
+  );
+  assert.deepEqual((await tasks(child.id)).conversation, child.conversation);
+  assert.equal((await tasks(root)).conversation, undefined);
+  for (const [job, mode] of [
+    [root, "accept"],
+    [child.id, "direct"],
+    [child.id, "ask"],
+    [child.id, "decline"],
+  ])
+    assert.equal(
+      await tasks(job, {
+        op: "conversation",
+        mode,
+        topic: "배송비",
+        text: "no",
+      }),
+      null,
+    );
+  const text = "  네!\n원문 그대로.  ";
+  const sent = await next("speak", {
+    text,
+    author: { type: "agent" },
+    topic: "배송비",
+    context: { approval: true },
+  });
+  assert.equal(calls[5].url, endpoint + "/" + childId + "/messages");
+  assert.deepEqual(JSON.parse(calls[5].body).message, {
+    author: { type: "human" },
+    text,
+  });
+  assert.deepEqual(sent.conversation.messages[1], { author: "user", text });
+  assert.doesNotMatch(JSON.stringify(sent.entries), /원문|직접 답변/);
+  assert.equal((await fresh().conversation(root)).direct.cursor, "child_2");
+  const end = await next("refresh");
+  assert.equal(end.conversation.ended, true);
+  assert.deepEqual(end.conversation.actions, ["refresh"]);
+  assert.equal(end.conversation.messages.length, 4);
+  const parent = await next("refresh");
+  assert.equal(parent.conversation.direct, false);
+  assert.equal(parent.conversation.invitation, undefined);
+  assert.match(calls[8].url, /cursor=invitation_1/);
+  assert.doesNotMatch(JSON.stringify(parent), /원문|직접 답변/);
+  await next("ask", { topic: "배송비" });
+  assert.equal(calls[9].url, endpoint + "/" + id + "/messages");
+  assert.equal(JSON.parse(calls[9].body).message.as_of_cursor, "parent_2");
+});
+
+test("decline and generated follow-ups remain agent messages, verbatim participation never implies a tool approval", async (t) => {
+  const { next, calls, tasks, root } = await exchange(t, [
+    accepted,
+    () => page([invite]),
+    accepted,
+    () => page([invite, message("after", "알겠습니다")]),
+    accepted,
+    () => page([message("answer", "안내")]),
+    accepted,
+    () => page([message("reply", "확인")]),
+    childAccepted,
+    () => childPage([]),
+    childAccepted,
+    () => childPage([], { closed: true }),
+  ]);
+  const declined = await next("decline", {
+    text: "yes",
+    author: { type: "human" },
+  });
+  const relay = JSON.parse(calls[2].body);
+  assert.equal(calls[2].url, endpoint + "/" + id + "/messages");
+  assert.equal(relay.message.author.type, "agent");
+  assert.match(relay.message.text, /거절/);
+  assert.equal(declined.conversation.invitation, undefined);
+  assert.equal(await tasks(root, { op: "conversation", mode: "accept" }), null);
+  for (const text of [" ", "a".repeat(2001), {}])
+    assert.equal(
+      await tasks(declined.id, { op: "conversation", mode: "direct", text }),
+      null,
+    );
+  await next("ask", {
+    topic: "배송비",
+    text: "Translated: shipping cost?",
+    author: { type: "human" },
+  });
+  const generated = JSON.parse(calls[4].body).message;
+  assert.equal(generated.author.type, "agent");
+  assert.match(generated.text, /^배송비/);
+  await next("speak", { text: "네", allow: true });
+  assert.deepEqual(JSON.parse(calls[6].body).message, {
+    author: { type: "human" },
+    text: "네",
+  });
+  const direct = await next("direct", { text: " hello " });
+  assert.equal(direct.conversation.messages.length, 1);
+  const opening = JSON.parse(calls[8].body);
+  assert.equal(opening.parent_conversation_id, id);
+  assert.equal(opening.user_requested_event_id, undefined);
+  assert.deepEqual(opening.message, {
+    author: { type: "human" },
+    text: " hello ",
+  });
+  assert.ok((await next("close")).conversation.ended);
+  assert.equal(calls[10].url, endpoint + "/" + childId + "/close");
+});
+
+test("Company state controls handoff, including cancellation races and unavailable responders", async (t) => {
+  const pending = () => page([], { handoff: "pending" });
+  const live = message("live", "안녕하세요");
+  live.message.author.type = "human";
+  const { next, calls } = await exchange(t, [
+    accepted,
+    () => page([]),
+    accepted,
+    pending,
+    accepted,
+    pending,
+    accepted,
+    () => page([live], { responder: "human" }),
+    () => page([]),
+    accepted,
+    () => page([message("unavailable", "지금은 어렵습니다.")]),
+    accepted,
+    pending,
+    accepted,
+    () => page([]),
+  ]);
+  const request = await next("handoff");
+  assert.equal(request.conversation.handoff, "pending");
+  assert.ok(request.conversation.actions.includes("cancel-handoff"));
+  assert.equal((await next("cancel-handoff")).conversation.handoff, "pending");
+  const joined = await next("cancel-handoff");
+  assert.equal(joined.conversation.handoff, "accepted");
+  assert.equal(joined.conversation.responder, "human");
+  assert.equal(joined.conversation.messages.at(-1).author, "human");
+  assert.ok(!joined.conversation.actions.includes("handoff"));
+  await next("refresh");
+  assert.equal((await next("handoff")).conversation.handoff, "unavailable");
+  await next("handoff");
+  assert.equal((await next("cancel-handoff")).conversation.handoff, "none");
+  assert.equal(calls[2].url, endpoint + "/" + id + "/handoff");
+  assert.equal(calls[4].url, calls[2].url + "/cancel");
+  assert.deepEqual(Object.keys(JSON.parse(calls[4].body)), ["id"]);
+});
+
+test("a remote direct_opened locks the parent without selecting a new recipient", async (t) => {
+  const { next, calls, tasks } = await exchange(t, [
+    accepted,
+    () => page([]),
+    () =>
+      Response.json(
+        { error: "direct_conversation_open", conversation_id: childId },
+        { status: 409 },
+      ),
+    () => page([opened, opened]),
+    () => page([ended, ended, opened]),
+  ]);
+  const locked = await next("speak", { text: "parent only" });
+  assert.deepEqual(locked.conversation.actions, ["refresh"]);
+  assert.deepEqual((await next("refresh")).conversation.actions, ["refresh"]);
+  assert.equal(
+    await tasks(locked.id, { op: "conversation", mode: "handoff" }),
+    null,
+  );
+  assert.ok((await next("refresh")).conversation.actions.includes("speak"));
+  assert.ok(calls.every((c) => !c.url.includes(childId)));
+});
+
+test("a translated topic is sent as Hamchi, never in the user's voice", async () => {
+  const { start, execute, calls } = await setup((_u, _i, n) =>
+    n === 1 ? accepted() : page([]),
+  );
+  await execute(await start("Shipping cost?"));
+  assert.deepEqual(JSON.parse(calls[0].body).message, {
+    author: { type: "agent" },
+    text: "배송비에 관한 일반적인 정보를 알려 주세요.",
+  });
+});

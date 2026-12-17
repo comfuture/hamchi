@@ -5,6 +5,8 @@ import 'api.dart';
 import 'poppy_auth.dart';
 import 'style.dart';
 
+part 'poppy_conversation.dart';
+
 const toolLabels = {
   'login': '사이트 로그인',
   'api': 'API',
@@ -267,9 +269,6 @@ class _JobDetailsState extends State<JobDetails> {
   bool sending = false;
   int? responded;
 
-  Future<void> continueConversation(String mode, [String? topic]) =>
-      continueJob({'op': 'conversation', 'mode': mode, 'topic': ?topic});
-
   Future<void> continueJob(Json action) async {
     if (sending) return;
     setState(() => sending = true);
@@ -347,93 +346,6 @@ class _JobDetailsState extends State<JobDetails> {
                 child: const Text('계정 권한 확인'),
               ),
           ],
-        ],
-      ),
-    );
-  }
-
-  Widget conversation(Json info) {
-    final topics = (info['topics'] as List).cast<String>();
-    return Padding(
-      padding: const EdgeInsets.only(top: 20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(info['domain'], style: const TextStyle(color: muted)),
-          const SizedBox(height: 8),
-          if (sending)
-            const LinearProgressIndicator()
-          else if (topics.isEmpty)
-            FilledButton(
-              onPressed: () => continueConversation('refresh'),
-              child: const Text('기업 답변 다시 확인'),
-            )
-          else
-            Row(
-              children: [
-                Expanded(
-                  child: FilledButton(
-                    onPressed: () async {
-                      final topic = await showModalBottomSheet<String>(
-                        context: context,
-                        isScrollControlled: true,
-                        useSafeArea: true,
-                        builder: (context) => SafeArea(
-                          child: ListView(
-                            shrinkWrap: true,
-                            children: [
-                              const ListTile(
-                                title: Text(
-                                  '기업에 이어서 물어볼 내용을 선택하세요.',
-                                  style: bold,
-                                ),
-                              ),
-                              for (final item in topics)
-                                ListTile(
-                                  title: Text(item),
-                                  onTap: () => Navigator.pop(context, item),
-                                ),
-                            ],
-                          ),
-                        ),
-                      );
-                      if (mounted && topic != null) {
-                        await continueConversation('ask', topic);
-                      }
-                    },
-                    child: const Text('이어서 묻기'),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                OutlinedButton(
-                  onPressed: () async {
-                    final close = await showDialog<bool>(
-                      context: context,
-                      builder: (context) => AlertDialog(
-                        title: const Text('기업과의 대화를 종료할까요?'),
-                        content: const Text(
-                          '종료하면 이 대화에 이어서 물어볼 수 없어요. 작업 기록은 남아요.',
-                        ),
-                        actions: [
-                          TextButton(
-                            onPressed: () => Navigator.pop(context, false),
-                            child: const Text('취소'),
-                          ),
-                          FilledButton(
-                            onPressed: () => Navigator.pop(context, true),
-                            child: const Text('종료'),
-                          ),
-                        ],
-                      ),
-                    );
-                    if (mounted && close == true) {
-                      await continueConversation('close');
-                    }
-                  },
-                  child: const Text('대화 종료'),
-                ),
-              ],
-            ),
         ],
       ),
     );
@@ -556,8 +468,23 @@ class _JobDetailsState extends State<JobDetails> {
 
   @override
   Widget build(BuildContext context) {
-    final entries = (data?['entries'] as List? ?? []).cast<Json>();
     final active = data?['status'] == 'running';
+    final info = data?['conversation'] as Json?;
+    final direct = info?['direct'] == true;
+    // The generic task log can include the parent request. Only the
+    // conversation's own transcript belongs in the direct view.
+    if (info != null &&
+        (direct || info['messages'] is List) &&
+        !active &&
+        data?['authorization'] == null) {
+      return _PoppyConversation(
+        info,
+        sending: sending,
+        send: continueJob,
+        retry: error ? load : null,
+      );
+    }
+    final entries = (data?['entries'] as List? ?? []).cast<Json>();
     return Scaffold(
       appBar: AppBar(
         title: Text(data == null ? '작업 기록' : jobStatus(data!)),
@@ -595,37 +522,47 @@ class _JobDetailsState extends State<JobDetails> {
                   entries.isNotEmpty &&
                   entries.last['approval'] == true)
                 confirmation(entries.last, data!['seq']),
-              for (final (i, e) in entries.indexed) ...[
-                if (e['kind'] == 'user') message(context, e['message'], true),
-                if (e['kind'] == 'tool' &&
-                    !(active &&
-                        data?['approval'] == true &&
-                        i == entries.length - 1))
-                  JobStep(
-                    e,
-                    i + 1 < entries.length && entries[i + 1]['kind'] == 'result'
-                        ? entries[i + 1]
-                        : null,
-                    active: active,
-                  ),
-                if (e['kind'] == 'answer' ||
-                    e['kind'] == 'error' ||
-                    e['kind'] == 'stop') ...[
-                  if ((e['summary'] ?? '').isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 18),
-                      child: Text(
-                        e['summary'],
-                        style: const TextStyle(color: muted, fontSize: 13),
-                      ),
+              if (!direct)
+                for (final (i, e) in entries.indexed) ...[
+                  if (e['kind'] == 'user') message(context, e['message'], true),
+                  if (e['kind'] == 'tool' &&
+                      !(active &&
+                          data?['approval'] == true &&
+                          i == entries.length - 1))
+                    JobStep(
+                      e,
+                      i + 1 < entries.length &&
+                              entries[i + 1]['kind'] == 'result'
+                          ? entries[i + 1]
+                          : null,
+                      active: active,
                     ),
-                  message(context, e['message'], false, onLink: widget.onLink),
+                  if (e['kind'] == 'answer' ||
+                      e['kind'] == 'error' ||
+                      e['kind'] == 'stop') ...[
+                    if ((e['summary'] ?? '').isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 18),
+                        child: Text(
+                          e['summary'],
+                          style: const TextStyle(color: muted, fontSize: 13),
+                        ),
+                      ),
+                    message(
+                      context,
+                      e['message'],
+                      false,
+                      onLink: widget.onLink,
+                    ),
+                  ],
                 ],
-              ],
               if (data?['authorization'] case final Json info) ...[
                 if (!error) authorization(info),
-              ] else if (data?['conversation'] case final Json info)
-                conversation(info),
+              ] else if (info != null && !active && !error) ...[
+                const SizedBox(height: 20),
+                Text(info['domain'], style: const TextStyle(color: muted)),
+                _ConversationActions(info, sending: sending, send: continueJob),
+              ],
               if (active)
                 const Padding(
                   padding: EdgeInsets.only(top: 20),

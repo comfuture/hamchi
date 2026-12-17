@@ -1,5 +1,5 @@
 import { decision } from "./poppy-access.js";
-import { conversationActions } from "./poppy-conversation.js";
+import { conversationActions, conversationTurn } from "./poppy-conversation.js";
 import { executePoppy, pilotEnabled } from "./poppy-jobs.js";
 import {
   approveStep,
@@ -122,21 +122,9 @@ export async function jobRequest(env, access, body) {
     }
   }
   if (body.op === "conversation") {
-    if (!conversation) return null;
-    const { mode, topic } = body;
-    const open = conversation.topics.length > 0;
-    if (!(
-      (mode === "ask" && conversation.topics.includes(topic)) ||
-      (mode === "close" && open) ||
-      (mode === "refresh" && !open)
-    ))
-      return null;
-    const message =
-      mode === "ask"
-        ? topic
-        : mode === "refresh"
-          ? "기업 답변 확인"
-          : "기업 대화 종료";
+    const next = conversationTurn(conversation, body);
+    if (!next) return null;
+    const { message, turn } = next;
     return startJob(
       env,
       access,
@@ -144,7 +132,7 @@ export async function jobRequest(env, access, body) {
       null,
       {
         ...binding,
-        turn: { root: binding.turn?.root ?? id, parent: id, mode },
+        turn: { root: binding.turn?.root ?? id, parent: id, ...turn },
       },
     );
   }
