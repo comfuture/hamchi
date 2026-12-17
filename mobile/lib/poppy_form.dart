@@ -127,7 +127,7 @@ class _CompanyFormState extends State<_CompanyForm> {
             ),
           _CompanyDetails(company),
           const Text(
-            '현재 햄치에서는 기업 정보만 저장할 수 있어요. 로그인과 채팅 작업은 아직 지원하지 않아요.',
+            '로그인 없이 기업 정보만 저장해요. 이용할 수 있는 채널은 채팅에서 @를 입력하면 볼 수 있어요.',
             style: TextStyle(color: muted, height: 1.5),
           ),
         ],

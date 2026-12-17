@@ -105,7 +105,7 @@ void main() {
       });
       await tap(tester, '변경된 정보 저장');
       expect(api.requests[3]['confirmation'], 'second');
-      expect(find.textContaining('정보만 저장됨'), findsOneWidget);
+      expect(find.textContaining('로그인 안 함'), findsOneWidget);
       await tap(tester, '햄치 상점');
       await tap(tester, '다시 확인');
       expect(api.requests.last, {
