@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { Registry, itemId } from "./registry.js";
 import { kinds } from "./connections.js";
 import { windowSeconds } from "./device.js";
@@ -232,6 +233,61 @@ export class Vault extends DurableObject {
       }),
     );
     return items;
+  }
+  // Only the Worker calls this RPC. One active Session per job. A Company
+  // subject and its cooldown survive across jobs in this installation.
+  async poppySession({ identifier, job, binding, version }, update = {}) {
+    if (!this.env.VAULT_KEY || !identifier || !job || !binding || !version)
+      throw Error("Missing Poppy binding");
+    const key = await this.key();
+    const subjectKey =
+      "poppy:user:" +
+      createHmac("sha256", this.env.VAULT_KEY)
+        .update(JSON.stringify([this.ctx.id.toString(), identifier]))
+        .digest("hex");
+    const sessionKey = "poppy:job:" + job;
+    return this.ctx.storage.transaction(async (tx) => {
+      async function read(name) {
+        const row = await tx.get(name);
+        if (!row) return null;
+        const plain = await crypto.subtle.decrypt(
+          { name: "AES-GCM", iv: row.iv, additionalData: utf.encode(name) },
+          key,
+          row.cipher,
+        );
+        return JSON.parse(new TextDecoder().decode(plain));
+      }
+      async function write(name, value) {
+        const iv = crypto.getRandomValues(new Uint8Array(12));
+        const cipher = await crypto.subtle.encrypt(
+          { name: "AES-GCM", iv, additionalData: utf.encode(name) },
+          key,
+          utf.encode(JSON.stringify(value)),
+        );
+        await tx.put(name, { iv, cipher });
+      }
+
+      let session = await read(sessionKey);
+      if (session && session.binding !== binding)
+        throw Error("Poppy binding changed");
+      let user = await read(subjectKey);
+      if (!user) {
+        user = { sub: crypto.randomUUID(), retryAt: 0 };
+        await write(subjectKey, user);
+      }
+      if (update.retryAt > user.retryAt) {
+        user.retryAt = update.retryAt;
+        await write(subjectKey, user);
+      }
+      if (user.retryAt > Date.now()) return { retryAt: user.retryAt };
+      // Concurrent responses for an ended Session replace its ID only once.
+      if (!session || session.sid === update.replace) {
+        session = { binding, version, sid: crypto.randomUUID() };
+        await write(sessionKey, session);
+      }
+      if (session.version !== version) throw Error("Poppy version changed");
+      return { sub: user.sub, sid: session.sid };
+    });
   }
   async setMessagingId(fid) {
     const iv = crypto.getRandomValues(new Uint8Array(12));
