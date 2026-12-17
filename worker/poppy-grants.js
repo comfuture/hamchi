@@ -172,7 +172,12 @@ export class PoppyGrants {
       (auth.dpop && !auth.dpop.includes("ES256"))
     )
       return summary(data, "unavailable");
-    const scopes = scopeOptions(auth);
+    const scopes = scopeOptions(auth).flatMap((scope) => {
+      if (scope.name !== "poppy:browser-sign-in") return [scope];
+      if (company.web.disabled || !company.web.browser_session_endpoint)
+        return [];
+      return [{ ...scope, unscoped: company.web.unscoped }];
+    });
     if (body.op === "poppy-auth-options")
       return {
         ...summary(data, data.active ? "connected" : "idle"),

@@ -3,7 +3,7 @@ import { clean } from "./connector-http.js";
 import { jsonResponse } from "./openai.js";
 import { discoverCompany, https } from "./poppy-discovery.js";
 import { listCompanies, summarize } from "./poppy-companies.js";
-import { poppyTransport } from "./poppy-session.js";
+import { poppyTransport, sessionKey } from "./poppy-session.js";
 import { poppyAdapters } from "./poppy-adapters.js";
 
 export function pilotEnabled(env) {
@@ -232,6 +232,22 @@ export async function executePoppy(
       publicFetch,
       secrets,
     );
+    const verifyAccount = async () => {
+      if (
+        authorize &&
+        (await vault.poppyAccount(owner, b.id))?.account !==
+          b.authorized.account
+      )
+        throw Error("blocked");
+    };
+    const checkBrowser = async () => {
+      await current();
+      await verifyAccount();
+      if (checkedSession) {
+        const { sid } = await vault.poppySession(sessionKey(env, job, company));
+        if (sid !== checkedSession) throw Error("Session changed");
+      }
+    };
     let poppyNeed;
     // Only an explicit owner decision can install the scoped sender.
 
@@ -244,6 +260,7 @@ export async function executePoppy(
       pause: (need) => {
         poppyNeed = need;
       },
+      ...(b.channel === "web" && { checkBrowser }),
       ...(b.channel === "conversation" && {
         thread: {
           job,
@@ -255,7 +272,7 @@ export async function executePoppy(
         },
       }),
       send: (target, { method, body, headers, signal } = {}) =>
-        send(b.channel, target, {
+        send(b.channel === "web" ? "browser-authorize" : b.channel, target, {
           method,
           body,
           headers,
@@ -263,16 +280,13 @@ export async function executePoppy(
           authorize,
           beforeSend: async (ids) => {
             await guard(ids);
-            if (
-              authorize &&
-              (await vault.poppyAccount(owner, b.id))?.account !==
-                b.authorized.account
-            )
-              throw Error("blocked");
+            if (b.channel === "web") checkedSession = ids.sid;
+            await verifyAccount();
           },
         }),
     });
-    await current();
+    if (b.channel === "web") await checkBrowser();
+    else await current();
     if (typeof output !== "string" || !output.trim()) return stop(unavailable);
     return {
       terminal: true,

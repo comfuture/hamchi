@@ -99,19 +99,33 @@ export function authorizer(
   if (!pin) return;
   let lookup;
   return async (request) => {
-    const allowed = readPolicy(env, company, request.service);
+    const browser = binding.channel === "web";
+    const allowed = browser
+      ? company.auth.scopes_supported
+      : readPolicy(env, company, request.service);
+    if (
+      browser &&
+      (!pin.browser ||
+        !pin.scopes.includes("poppy:browser-sign-in") ||
+        request.service !== company.identifier ||
+        company.web.disabled ||
+        !company.web.browser_session_endpoint)
+    )
+      throw Error("invalid_target");
     if (
       pin.endpoint !== request.service ||
       !allowed ||
       !pin.scopes.every((s) => allowed.includes(s))
     )
       throw Error("invalid_target");
-    lookup ??= serviceResource(
-      company,
-      binding.channel,
-      pin.endpoint,
-      publicFetch,
-    );
+    // Browser authorization uses the default token (§4.5).
+    if (!browser)
+      lookup ??= serviceResource(
+        company,
+        binding.channel,
+        pin.endpoint,
+        publicFetch,
+      );
     const access = await vault.poppyAccess(owner, binding.id, {
       ...request,
       resource: await lookup,
@@ -145,7 +159,11 @@ export async function decision(vault, owner, data, binding) {
   const current = await vault.poppyAccount(owner, binding.id);
   if (!current) return;
   const { account, company } = current;
-  const info = { domain: company.domain, scopes: need.scopes };
+  const info = {
+    domain: company.domain,
+    scopes: need.scopes,
+    ...(need.browser && { browser: true, unscoped: need.unscoped }),
+  };
   if (binding.authorized && binding.authorized.account !== account)
     return { info: { ...info, blocked: true } };
   if (!account || !need.scopes.every((s) => company.grant.granted.includes(s)))

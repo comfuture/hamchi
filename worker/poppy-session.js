@@ -121,21 +121,25 @@ async function errorCode(response) {
   }
 }
 
+export function sessionKey(env, job, company) {
+  return {
+    identifier: company.identifier,
+    job,
+    binding: digest(JSON.stringify([env.POPPY_ORIGIN, routes(company)])),
+    version: company.protocol_version,
+  };
+}
+
 // Internal, inside one Workflow step. Only pass a verified discovery result,
 // its owner's Vault and a public-only fetch. Never checkpoint this closure.
 export function poppyTransport(env, vault, job, descriptor, publicFetch) {
   if (typeof publicFetch !== "function")
     throw Error("Public transport required");
   let company = structuredClone(descriptor);
-  const binding = digest(JSON.stringify([env.POPPY_ORIGIN, routes(company)]));
+
   const state = async (update) => {
     const session = await vault.poppySession(
-      {
-        identifier: company.identifier,
-        job,
-        binding,
-        version: company.protocol_version,
-      },
+      sessionKey(env, job, company),
       update,
     );
     if (session.retryAt !== undefined) {
