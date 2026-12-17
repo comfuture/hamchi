@@ -57,6 +57,7 @@ class _CompanyFormState extends State<_CompanyForm> {
               ? '이 도메인에는 햄치가 지원하는 Poppy 채널이 없어요. 다른 도메인을 입력해 주세요.'
               : '현재 지원하는 Poppy 채널이 없어요. 기존 정보는 그대로 보관해요.',
         'stale' => '저장한 정보가 변경되었어요. 목록을 다시 열어 주세요.',
+        'disconnect-required' => '계정 관리에서 로그인 취소 또는 연결 해제를 먼저 완료해 주세요.',
         _ => '지금은 기업 정보를 불러올 수 없어요. 잠시 후 다시 시도해 주세요.',
       };
     } catch (_) {
@@ -126,16 +127,19 @@ class _CompanyFormState extends State<_CompanyForm> {
               style: const TextStyle(color: muted),
             ),
           _CompanyDetails(company),
-          const Text(
-            '로그인 없이 기업 정보만 저장해요. 이용할 수 있는 채널은 채팅에서 @를 입력하면 볼 수 있어요.',
-            style: TextStyle(color: muted, height: 1.5),
-          ),
+          if (widget.saved == null)
+            const Text(
+              '로그인 없이 기업 정보만 저장해요. 이용할 수 있는 채널은 채팅에서 @를 입력하면 볼 수 있어요.',
+              style: TextStyle(color: muted, height: 1.5),
+            ),
         ],
         const SizedBox(height: 20),
         FilledButton(
           onPressed: busy
               ? null
-              : status == 'current' || status == 'stale'
+              : status == 'current' ||
+                    status == 'stale' ||
+                    status == 'disconnect-required'
               ? () => Navigator.pop(context, true)
               : () => request(save: confirm),
           child: Text(
@@ -144,7 +148,7 @@ class _CompanyFormState extends State<_CompanyForm> {
                 : switch (status) {
                     'changed' => '변경된 정보 저장',
                     'preview' => '기업 정보 저장',
-                    'current' || 'stale' => '목록으로',
+                    'current' || 'stale' || 'disconnect-required' => '목록으로',
                     _ => widget.saved != null ? '다시 확인' : '기업 정보 확인',
                   },
           ),

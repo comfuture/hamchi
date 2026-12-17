@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'api.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'style.dart';
+import 'poppy_auth.dart';
 part 'provider_form.dart';
 part 'poppy_form.dart';
 
@@ -304,14 +305,55 @@ class _ConnectorsState extends State<Connectors> {
     if (ok != true) return;
     if (!poppy) return load({'op': 'delete', 'id': item['id']});
     try {
-      await widget.api.post('/connections', {
+      final response = await widget.api.post('/connections', {
         'op': 'poppy-delete',
         'id': item['id'],
       });
+      if (mounted && response['status'] == 'disconnect-required') {
+        toast(context, '계정 관리에서 로그인 취소 또는 연결 해제를 먼저 완료해 주세요.');
+      }
       await load();
     } catch (_) {
       if (mounted) toast(context, '기업을 삭제하지 못했어요. 다시 시도해 주세요.');
     }
+  }
+
+  Future<void> manageGrant(Json company) async {
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(builder: (_) => PoppyAuth(widget.api, company)),
+    );
+    if (mounted) await load();
+  }
+
+  Widget savedCompany(Json item) {
+    final grant = item['grant'] as Json?;
+    final manage =
+        hasGrant(grant) ||
+        grant?['pendingRevocation'] == true ||
+        grant?['status'] == 'pending';
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: const Icon(Icons.domain_outlined, color: lilac),
+      title: Text(item['name'], maxLines: 2, overflow: TextOverflow.ellipsis),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text("${item['domain']} · ${grantLabel(grant)}"),
+          if (manage || canSignIn(item))
+            TextButton(
+              onPressed: () => manageGrant(item),
+              child: Text(manage ? '계정 관리' : '직접 로그인'),
+            ),
+        ],
+      ),
+      onTap: () => recheck(item),
+      trailing: IconButton(
+        tooltip: '기업 삭제',
+        onPressed: () => remove(item, poppy: true),
+        icon: const Icon(Icons.delete_outline),
+      ),
+    );
   }
 
   Future<void> details(Json p) async {
@@ -478,23 +520,7 @@ class _ConnectorsState extends State<Connectors> {
                     saved.isNotEmpty) ...[
                   const SizedBox(height: 20),
                   Text('저장한 Poppy 기업  ${saved.length}', style: bold),
-                  for (final item in saved)
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.domain_outlined, color: lilac),
-                      title: Text(
-                        item['name'],
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      subtitle: Text("${item['domain']} · 로그인 안 함"),
-                      onTap: () => recheck(item),
-                      trailing: IconButton(
-                        tooltip: '기업 삭제',
-                        onPressed: () => remove(item, poppy: true),
-                        icon: const Icon(Icons.delete_outline),
-                      ),
-                    ),
+                  for (final item in saved) savedCompany(item),
                   const Divider(),
                 ],
                 if (services.isNotEmpty) ...[
