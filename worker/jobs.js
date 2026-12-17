@@ -1,5 +1,5 @@
 import { conversationActions } from "./poppy-conversation.js";
-import { executePoppy } from "./poppy-jobs.js";
+import { executePoppy, pilotEnabled } from "./poppy-jobs.js";
 import {
   approveStep,
   executeConnector,
@@ -75,7 +75,7 @@ export async function jobRequest(env, access, body) {
   const data = await vault.task(id);
   const binding = data.entries[0]?.binding;
   const conversation =
-    data.status === "complete" || data.status === "failed"
+    pilotEnabled(env) && (data.status === "complete" || data.status === "failed")
       ? await conversationActions(vault, access.owner, id, binding)
       : null;
   if (body.op === "conversation") {

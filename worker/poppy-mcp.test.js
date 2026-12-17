@@ -41,6 +41,7 @@ async function setup() {
     REGISTRY: database(),
     VAULT_KEY: "test",
     POPPY_PUBLIC_FETCH: "enabled",
+    POPPY_PILOT: "enabled",
     POPPY_MCP_READS: JSON.stringify({ [source]: policy }),
     AI: {
       gateway: () => ({

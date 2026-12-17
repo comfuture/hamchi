@@ -46,6 +46,7 @@ async function setup(handle) {
     REGISTRY: database(),
     VAULT_KEY: crypto.randomUUID(),
     POPPY_PUBLIC_FETCH: "enabled",
+    POPPY_PILOT: "enabled",
     JOBS: { create: async () => {} },
   };
   const { keys } = await get(env, jwksUri);

@@ -1,6 +1,6 @@
 # Poppy 세션 전송
 
-[기업 탐색](poppy-discovery.md)과 [햄치 클라이언트 신원](poppy-identity.md)을 이용하는 Worker 내부 전송 함수입니다. [Poppy 1.0 §5](https://personalagentprotocol.org/docs/1.0/spec#sessions)에 따라 요청마다 새 증명을 만듭니다. 외부에서 임의 URL을 전달해 서명받는 경로는 없습니다. 채팅의 기업 선택과 업무 제한 확인은 후속 작업입니다.
+[기업 탐색](poppy-discovery.md)과 [햄치 클라이언트 신원](poppy-identity.md)을 이용하는 Worker 내부 전송 함수입니다. [Poppy 1.0 §5](https://personalagentprotocol.org/docs/1.0/spec#sessions)에 따라 요청마다 새 증명을 만듭니다. 외부에서 임의 URL을 전달해 서명받는 경로는 없습니다. 채팅의 기업 선택과 업무 제한은 [기업 작업](poppy-jobs.md)에서 확인합니다.
 
 ## 작업에서 사용하기
 
