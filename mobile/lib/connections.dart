@@ -487,7 +487,7 @@ class _ConnectorsState extends State<Connectors> {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                       ),
-                      subtitle: Text("${item['domain']} · 정보만 저장됨"),
+                      subtitle: Text("${item['domain']} · 로그인 안 함"),
                       onTap: () => recheck(item),
                       trailing: IconButton(
                         tooltip: '기업 삭제',
