@@ -3,6 +3,7 @@ import 'api.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'style.dart';
 part 'provider_form.dart';
+part 'poppy_form.dart';
 
 const labels = {'login': '사이트 로그인', 'api': 'API', 'mcp': 'MCP'};
 Future<bool> addConnection(
@@ -120,69 +121,82 @@ class _EditorState extends State<_Editor> {
                 showSelectedIcon: false,
                 segments: [
                   for (final e in labels.entries)
-                    ButtonSegment(value: e.key, label: Text(e.value)),
+                    ButtonSegment(
+                      value: e.key,
+                      label: Text(e.key == 'login' ? '로그인' : e.value),
+                    ),
+                  const ButtonSegment(value: 'poppy', label: Text('Poppy')),
                 ],
                 selected: {kind},
-                onSelectionChanged: (v) => setState(() {
-                  kind = v.first;
-                  anonymous = false;
-                  secret.clear();
-                  user.clear();
-                  site.clear();
-                }),
+                onSelectionChanged: saving
+                    ? null
+                    : (v) => setState(() {
+                        kind = v.first;
+                        anonymous = false;
+                        secret.clear();
+                        user.clear();
+                        site.clear();
+                      }),
               ),
-            field('표시 이름', label),
-            field(
-              kind == 'login'
-                  ? '사이트 주소'
-                  : kind == 'api'
-                  ? '계정 조회용 HTTPS 주소 (GET)'
-                  : 'HTTPS MCP 주소',
-              site,
-              lock: widget.origin != null,
-            ),
-            if (kind == 'login') field('아이디 또는 이메일', user),
-            if (kind != 'login')
-              SwitchListTile.adaptive(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('인증 없이 연결'),
-                value: anonymous,
-                onChanged: (v) => setState(() {
-                  anonymous = v;
-                  secret.clear();
-                }),
-              ),
-            if (!anonymous)
+            if (kind == 'poppy')
+              _CompanyForm(
+                widget.api,
+                onBusy: (busy) => setState(() => saving = busy),
+              )
+            else ...[
+              field('표시 이름', label),
               field(
-                kind == 'login' ? '비밀번호' : 'Bearer 토큰',
-                secret,
-                hidden: true,
+                kind == 'login'
+                    ? '사이트 주소'
+                    : kind == 'api'
+                    ? '계정 조회용 HTTPS 주소 (GET)'
+                    : 'HTTPS MCP 주소',
+                site,
+                lock: widget.origin != null,
               ),
-            const SizedBox(height: 18),
-            Text(
-              kind == 'login'
-                  ? '해당 사이트에서 자물쇠를 누르면 아이디와 비밀번호를 입력할 수 있어요.'
-                  : anonymous
-                  ? '지정한 주소의 응답을 확인한 뒤 연결해요.'
-                  : '지정한 주소에 토큰을 보내 연결을 확인해요. 인증 정보는 Cloud Vault에 따로 보관해요.',
-              style: const TextStyle(color: muted, height: 1.5),
-            ),
-            const SizedBox(height: 10),
-            const Text(
-              '같은 주소와 유형, 이름으로 저장하면 기존 항목을 교체해요.',
-              style: TextStyle(color: muted, fontSize: 13),
-            ),
-            const SizedBox(height: 24),
-            FilledButton(
-              onPressed: saving ? null : save,
-              child: Text(
-                saving
-                    ? '저장 중…'
-                    : kind == 'login'
-                    ? '로그인 정보 저장'
-                    : '확인 후 연결',
+              if (kind == 'login') field('아이디 또는 이메일', user),
+              if (kind != 'login')
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('인증 없이 연결'),
+                  value: anonymous,
+                  onChanged: (v) => setState(() {
+                    anonymous = v;
+                    secret.clear();
+                  }),
+                ),
+              if (!anonymous)
+                field(
+                  kind == 'login' ? '비밀번호' : 'Bearer 토큰',
+                  secret,
+                  hidden: true,
+                ),
+              const SizedBox(height: 18),
+              Text(
+                kind == 'login'
+                    ? '해당 사이트에서 자물쇠를 누르면 아이디와 비밀번호를 입력할 수 있어요.'
+                    : anonymous
+                    ? '지정한 주소의 응답을 확인한 뒤 연결해요.'
+                    : '지정한 주소에 토큰을 보내 연결을 확인해요. 인증 정보는 Cloud Vault에 따로 보관해요.',
+                style: const TextStyle(color: muted, height: 1.5),
               ),
-            ),
+              const SizedBox(height: 10),
+              const Text(
+                '같은 주소와 유형, 이름으로 저장하면 기존 항목을 교체해요.',
+                style: TextStyle(color: muted, fontSize: 13),
+              ),
+              const SizedBox(height: 24),
+              FilledButton(
+                onPressed: saving ? null : save,
+                child: Text(
+                  saving
+                      ? '저장 중…'
+                      : kind == 'login'
+                      ? '로그인 정보 저장'
+                      : '확인 후 연결',
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -201,7 +215,7 @@ class Connectors extends StatefulWidget {
 
 class _ConnectorsState extends State<Connectors> {
   List<Json>? rows;
-  List<Json> catalog = [], skills = [];
+  List<Json> catalog = [], skills = [], companies = [];
   String filter = '전체';
   String query = '';
   bool failed = false;
@@ -219,6 +233,7 @@ class _ConnectorsState extends State<Connectors> {
           rows = (r['items'] as List).cast<Json>();
           catalog = ((r['providers'] as List?) ?? []).cast<Json>();
           skills = ((r['skills'] as List?) ?? []).cast<Json>();
+          companies = ((r['companies'] as List?) ?? []).cast<Json>();
           failed = false;
         });
       }
@@ -250,12 +265,30 @@ class _ConnectorsState extends State<Connectors> {
     }
   }
 
-  Future<void> remove(Json item) async {
+  Future<void> recheck(Json company) async {
+    await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
+          appBar: AppBar(title: const Text('Poppy 기업 정보')),
+          body: SafeArea(
+            child: ListView(
+              padding: const EdgeInsets.all(18),
+              children: [_CompanyForm(widget.api, saved: company)],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (mounted) await load();
+  }
+
+  Future<void> remove(Json item, {bool poppy = false}) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('${item['label']} 연결을 삭제할까요?'),
-        content: const Text('Cloud Vault에 저장한 인증 정보도 삭제돼요.'),
+        title: Text(poppy ? '저장한 기업을 삭제할까요?' : '${item['label']} 연결을 삭제할까요?'),
+        content: Text(poppy ? item['domain'] : 'Cloud Vault에 저장한 인증 정보도 삭제돼요.'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
@@ -268,7 +301,17 @@ class _ConnectorsState extends State<Connectors> {
         ],
       ),
     );
-    if (ok == true) await load({'op': 'delete', 'id': item['id']});
+    if (ok != true) return;
+    if (!poppy) return load({'op': 'delete', 'id': item['id']});
+    try {
+      await widget.api.post('/connections', {
+        'op': 'poppy-delete',
+        'id': item['id'],
+      });
+      await load();
+    } catch (_) {
+      if (mounted) toast(context, '기업을 삭제하지 못했어요. 다시 시도해 주세요.');
+    }
   }
 
   Future<void> details(Json p) async {
@@ -318,6 +361,11 @@ class _ConnectorsState extends State<Connectors> {
           (p) =>
               (filter == '전체' || p['category'] == filter) &&
               matches("${p['label']} ${p['id']} ${p['detail']} ${p['web']}"),
+        )
+        .toList();
+    final saved = companies
+        .where(
+          (c) => matches("${c['name']} ${c['domain']} ${c['source']} poppy"),
         )
         .toList();
     final connected = [...rows ?? [], ...skills]
@@ -426,6 +474,29 @@ class _ConnectorsState extends State<Connectors> {
                       ),
                   const Divider(),
                 ],
+                if ((filter == '전체' || filter == '연결됨') &&
+                    saved.isNotEmpty) ...[
+                  const SizedBox(height: 20),
+                  Text('저장한 Poppy 기업  ${saved.length}', style: bold),
+                  for (final item in saved)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.domain_outlined, color: lilac),
+                      title: Text(
+                        item['name'],
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      subtitle: Text("${item['domain']} · 정보만 저장됨"),
+                      onTap: () => recheck(item),
+                      trailing: IconButton(
+                        tooltip: '기업 삭제',
+                        onPressed: () => remove(item, poppy: true),
+                        icon: const Icon(Icons.delete_outline),
+                      ),
+                    ),
+                  const Divider(),
+                ],
                 if (services.isNotEmpty) ...[
                   const SizedBox(height: 18),
                   Text('서비스  ${services.length}', style: bold),
@@ -442,7 +513,8 @@ class _ConnectorsState extends State<Connectors> {
                       trailing: const Icon(Icons.chevron_right, color: muted),
                       onTap: () => details(p),
                     ),
-                ] else if (filter != '연결됨' || connected.isEmpty)
+                ] else if ((filter != '전체' && filter != '연결됨') ||
+                    (connected.isEmpty && saved.isEmpty))
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 36),
                     child: Center(
@@ -457,7 +529,7 @@ class _ConnectorsState extends State<Connectors> {
                 OutlinedButton.icon(
                   onPressed: add,
                   icon: const Icon(Icons.add),
-                  label: const Text('로그인 · API · MCP 직접 추가'),
+                  label: const Text('로그인 · API · MCP · Poppy 직접 추가'),
                 ),
               ],
             ],

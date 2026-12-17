@@ -26,6 +26,12 @@ export function database() {
       "utf8",
     ),
   );
+  db.exec(
+    readFileSync(
+      new URL("./migrations/0005_poppy_companies.sql", import.meta.url),
+      "utf8",
+    ),
+  );
   return {
     prepare(sql) {
       return {

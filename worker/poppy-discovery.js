@@ -74,6 +74,10 @@ async function fetchDocument(
 ) {
   for (let hop = 0; ; hop++) {
     const response = await get(url.href);
+    if (discovery && response.status === 404) {
+      await response.body?.cancel();
+      throw Error("unsupported domain");
+    }
     if (response.status === 200 && !response.redirected) {
       return { url, document: await readDocument(response) };
     }
@@ -161,6 +165,7 @@ function channels({ agent, apis = [], web, tasks }) {
   );
   return {
     conversations,
+    web_advertised: web !== undefined,
     apis: services,
     web: {
       disabled,
