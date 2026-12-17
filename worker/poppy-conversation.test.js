@@ -353,10 +353,11 @@ const childAccepted = () =>
 const childPage = (events, opts) =>
   page(events, { conversation_id: childId, ...opts });
 
-async function exchange(t, steps) {
+async function exchange(t, steps, model) {
   const { env, start, tasks, calls, transport, fresh } = await setup(
     (url, init, n) => steps[n - 1](),
   );
+  if (model) env.AI = model;
   t.mock.method(globalThis, "fetch", transport);
   const run = async (job) => {
     const workflow = Object.assign(Object.create(AgentJob.prototype), { env });
@@ -826,4 +827,43 @@ test("no model, invalid JSON or rejected independent review means no outbound me
     assert.match(result.output, /질문을 준비하지|공개 정보/);
     assert.equal(calls.length, 0);
   }
+});
+
+test("an elliptical follow-up uses only the preceding public exchange, never the previous human message", async (t) => {
+  const plans = [],
+    reviews = [];
+  const model = pilotModel((data) => {
+    if (data.draft) {
+      reviews.push(data);
+      return { publicRead: true };
+    }
+    if (data.turns.length) return { action: "stop" };
+    plans.push(data);
+    return {
+      action: "ask",
+      text: data.previous
+        ? "정문 이용 시간은 언제인가요?"
+        : "대여 장소가 어디인가요?",
+    };
+  });
+  const { next } = await exchange(
+    t,
+    Array.from({ length: 8 }, (_, n) =>
+      n % 2 === 0
+        ? accepted
+        : () => page([message("response" + n, "대여 장소는 정문입니다.")]),
+    ),
+    model,
+  );
+  await next("ask", { topic: "몇 시까지인가요?" });
+  assert.deepEqual(plans[1].previous, {
+    question: "대여 장소가 어디인가요?",
+    reply: "대여 장소는 정문입니다.",
+  });
+  assert.equal(reviews[1].previousQuestion, plans[1].previous.question);
+  assert.doesNotMatch(JSON.stringify(reviews), /정문입니다/);
+  await next("speak", { text: "private user words" });
+  await next("ask", { topic: "어디인가요?" });
+  assert.equal(plans[2].previous, undefined);
+  assert.doesNotMatch(JSON.stringify(plans), /private user words/);
 });

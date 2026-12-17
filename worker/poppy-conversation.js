@@ -348,15 +348,40 @@ async function run({ env, company, request, send, redact, thread, pause }) {
   const deadline = AbortSignal.timeout(60000);
   const signal = AbortSignal.timeout(65000);
   const sanitize = (value) => companyText(value, redact);
-  const ask = (goal, turns) =>
+  // The last public pair disambiguates a user's follow-up. Never consult
+  // verbatim sends, private threads, account data or the general chat.
+  const prior = () => {
+    if (
+      !state ||
+      state.operation !== "ask" ||
+      state.direct ||
+      state.account ||
+      binding.authorized ||
+      state.responder !== "agent" ||
+      !state.messages?.length ||
+      state.messages.some((m) => !["agent", "company"].includes(m.author))
+    )
+      return;
+    const question = state.messages.find((m) => m.author === "agent")?.text;
+    const reply = state.messages.at(-1);
+    if (question && reply.author === "company")
+      return {
+        question: sanitize(question).slice(0, 400),
+        reply: sanitize(reply.text.split("\n\n원문\n").at(-1)).slice(0, 1200),
+      };
+  };
+  const ask = (goal, turns, previous) =>
     nextQuestion(
       env,
-      goal,
       {
-        description: sanitize(service.description).slice(0, 1200),
-        languages: service.languages,
+        goal,
+        turns,
+        previous,
+        service: {
+          description: sanitize(service.description).slice(0, 1200),
+          languages: service.languages,
+        },
       },
-      turns,
       sanitize,
       deadline,
     );
@@ -377,9 +402,10 @@ async function run({ env, company, request, send, redact, thread, pause }) {
     )
       throw Error("Stale turn");
     let text;
+    const previous = mode === "ask" ? prior() : undefined;
     if (mode === "ask") {
       if (request.length > 2000) return "질문을 2,000자 이내로 입력해 주세요.";
-      const proposal = await ask(request, []);
+      const proposal = await ask(request, [], previous);
       if (proposal.action === "error")
         return "질문을 준비하지 못했어요. 잠시 후 다시 시도해 주세요.";
       if (proposal.action !== "ask")
@@ -395,7 +421,10 @@ async function run({ env, company, request, send, redact, thread, pause }) {
       seen: [],
     };
     state.job = job;
-    if (mode !== "refresh") delete state.dialogue;
+    if (mode !== "refresh") {
+      delete state.dialogue;
+      state.previous = previous;
+    }
     if (state.direct?.closed) {
       state.lastClosed = state.direct.id;
       delete state.direct;
@@ -442,6 +471,7 @@ async function run({ env, company, request, send, redact, thread, pause }) {
     return state.result;
   }
   const finish = async () => {
+    if (!state.dialogue || !state.waiting || state.pause) delete state.previous;
     capture();
     state.result =
       [state.reply, notice(state, binding.authorized)]
@@ -575,7 +605,8 @@ async function run({ env, company, request, send, redact, thread, pause }) {
         state.responder === "agent" &&
         (state.handoff ?? "none") === "none" &&
         !deadline.aborted;
-      const next = eligible && (await ask(state.request, turns));
+      const next =
+        eligible && (await ask(state.request, turns, state.previous));
       if (next?.action === "ask") {
         turns.push({ question: next.text, reply: "" });
         state.waiting = true;
