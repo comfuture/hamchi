@@ -26,7 +26,7 @@ function list(value) {
 
 // Literal addresses and local names never reach the transport. DNS names also
 // need connection-time enforcement by the transport, including after redirects.
-function https(value) {
+export function https(value) {
   check(/^https:\/\//i.test(string(value)) && !/[\s\\#]/.test(value), "url");
   const url = secure(value);
   check(
@@ -336,6 +336,7 @@ export async function discoverCompany(domain, publicFetch) {
     name,
     protocol_version: doc.protocol_version,
     client_version: "1.0",
+    version_documents: Object.values(preferred.supported_versions ?? {}),
     auth,
     ...supported,
   };
