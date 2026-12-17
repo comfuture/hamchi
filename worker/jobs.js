@@ -200,6 +200,11 @@ export class AgentJob extends WorkflowEntrypoint {
               try {
                 if (connected) {
                   const first = (await vault().task(id)).entries[0];
+                  if (
+                    action.approval &&
+                    !(await vault().consumeApproval(id, n))
+                  )
+                    throw Error("stale approval");
                   result = await executeConnector(
                     this.env,
                     vault(),

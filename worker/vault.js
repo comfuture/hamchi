@@ -201,6 +201,18 @@ export class Vault extends DurableObject {
     );
     return { ...meta, entries };
   }
+  // Clear the approval flag atomically before sending a mutation. A
+  // restarted workflow must not dispatch it again after an uncertain result.
+  async consumeApproval(id, seq) {
+    const key = "task:" + id;
+    return this.ctx.storage.transaction(async (tx) => {
+      const head = await tx.get(key);
+      if (!head?.approval || head.seq !== seq || head.status !== "running")
+        return false;
+      await tx.put(key, { ...head, approval: false });
+      return true;
+    });
+  }
   async taskStatus(id) {
     return (await this.ctx.storage.get("task:" + id)) ?? null;
   }
