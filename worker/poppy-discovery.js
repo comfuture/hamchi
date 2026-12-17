@@ -47,7 +47,7 @@ function endpoint(value) {
   return value;
 }
 
-async function readDocument(response) {
+export async function readDocument(response) {
   const reader = response.body?.getReader();
   check(reader, "missing document");
   const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -285,6 +285,9 @@ async function authorization(get, origin, auth, preferredAuth, conversations) {
   return {
     ...result,
     ...endpoints,
+    ...(server.dpop_signing_alg_values_supported !== undefined && {
+      dpop: list(server.dpop_signing_alg_values_supported).map(string),
+    }),
     scopes_supported: [...scopes],
     direct: direct && !disabled,
     device: device && !disabled,

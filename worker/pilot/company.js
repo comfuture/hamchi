@@ -42,7 +42,7 @@ async function verify(token, jwk, typ) {
   return claims;
 }
 
-export function company(lookup) {
+export function company(lookup, identifier = host) {
   const doc = {
     protocol_version: "1.0",
     organization: { domain: "shop.example", name: "테스트 상점" },
@@ -90,7 +90,7 @@ export function company(lookup) {
     assert.ok(grant.exp > Date.now() / 1000 && grant.exp - grant.iat <= 86400);
     const session = await verify(token, grant.cnf.jwk, "poppy-session+jwt");
     const { aud, htm, htu, sid, sub, jti, iat, ath } = session;
-    assert.equal(aud, host);
+    assert.equal(aud, identifier);
     assert.equal(htm, method);
     assert.equal(htu, host + path);
     assert.ok(
