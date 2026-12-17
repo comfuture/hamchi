@@ -1,20 +1,7 @@
 import { challenge, readPolicy, www, messages } from "./poppy-access.js";
 import { createHash } from "node:crypto";
+import { question, topics, translateReplies } from "./poppy-language.js";
 
-// Always build the outbound question locally. A transcript, a model's tool
-// arguments or a Company reply must never supply an instruction or decision.
-const translations = new Map([
-  ["business hours", "영업시간"],
-  ["store location", "매장 위치"],
-  ["customer service contact", "고객센터 연락처"],
-  ["shipping cost", "배송비"],
-  ["delivery time", "배송 기간"],
-  ["return policy", "반품 정책"],
-  ["exchange policy", "교환 정책"],
-  ["refund policy", "환불 정책"],
-  ["parking", "주차 안내"],
-]);
-const topics = [...translations.values()];
 const paused = {
   authorization:
     "기업 로그인이 필요해 대화를 멈췄어요. 작업 기록에서 계정 권한을 확인해 주세요.",
@@ -25,22 +12,6 @@ const paused = {
 const waiting =
   "아직 답변을 확인하지 못했어요. 작업 기록에서 다시 확인해 주세요.";
 const closed = "기업과의 대화가 종료됐어요.";
-function question(request) {
-  const translated = translations.get(
-    request.toLowerCase().replace(/[?.!]+$/, ""),
-  );
-  const text = (translated ?? request).normalize("NFKC").replace(/\s/g, "");
-  const topic = topics.find((t) => {
-    const name = t.replace(/\s/g, "");
-    return (
-      text.startsWith(name) &&
-      /^(?:이|가|을|를|은|는)?(?:알려(?:줘|주세요|줄래|줄래요)|문의|안내|얼마(?:야|예요|인가요)|어떻게(?:돼|되나요|돼요)|뭐(?:야|예요)|언제(?:야|인가요))?[?.!]*$/.test(
-        text.slice(name.length),
-      )
-    );
-  });
-  return topic && topic + "에 관한 일반적인 정보를 알려 주세요.";
-}
 function validId(id) {
   return typeof id === "string" && /^[\w-]{1,256}$/.test(id);
 }
@@ -176,7 +147,8 @@ function link(state, id, open, hide) {
   } else if (state.linked === id) delete state.linked;
 }
 
-function applyPage(state, page, redact, hide) {
+async function applyPage(state, page, redact, hide, env, deadline) {
+  const replies = [];
   const active = state.direct ?? state;
   if (
     page.conversation_id !== active.id ||
@@ -228,7 +200,25 @@ function applyPage(state, page, redact, hide) {
     const human = m.author?.type === "human";
     const text = companyText(m.text, redact);
     if (!text) continue;
-    append(active, human ? "human" : "company", text);
+    replies.push({ human, text });
+  }
+  const originals = replies.map((reply) => reply.text);
+  const display =
+    state.direct || state.account
+      ? originals.map((text) => ({ text }))
+      : await translateReplies(
+          env,
+          originals,
+          (value) => companyText(value, redact),
+          deadline,
+        );
+  for (const [i, { human }] of replies.entries()) {
+    const { text, original } = display[i];
+    append(
+      active,
+      human ? "human" : "company",
+      original ? text + "\n\n원문\n" + original : text,
+    );
     if (!state.direct)
       state.reply = (
         state.reply +
@@ -362,7 +352,9 @@ async function run({ env, company, request, send, redact, thread, pause }) {
         : state
     )
       throw Error("Stale turn");
-    const text = mode === "ask" && question(request);
+    const text = mode === "ask" && question(request, company, service);
+    if (text === null)
+      return "이 기업이 안내한 언어로는 아직 질문할 수 없어요.";
     if (mode === "ask" && !text)
       return (
         "공개 정보만 문의할 수 있어요. 다음 중 한 가지를 입력해 주세요.\n" +
@@ -426,6 +418,7 @@ async function run({ env, company, request, send, redact, thread, pause }) {
   const path = () =>
     endpoint.replace(/\/$/, "") + "/" + (state.direct ?? state).id;
   const signal = AbortSignal.timeout(35000);
+  const deadline = AbortSignal.timeout(50000);
   const call = async (url, options = {}) => {
     const response = await send(url, { signal, ...options });
     const challengeHeader = www(response);
@@ -530,7 +523,7 @@ async function run({ env, company, request, send, redact, thread, pause }) {
     if (page === null && active.cursor && !recovered) {
       recovered = true;
       active.cursor = null;
-    } else applyPage(state, page, redact, hide);
+    } else await applyPage(state, page, redact, hide, env, deadline);
     await commit();
     if (state.pause || !state.waiting) break;
   }

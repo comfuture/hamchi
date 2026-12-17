@@ -138,7 +138,25 @@ function channels({ agent, apis = [], web, tasks }) {
   if (agent !== undefined) {
     for (const entry of list(object(agent).protocols)) {
       if (string(object(entry).type) !== "poppy") continue;
+      // Optional vendor hints only. Keep existing fingerprints unchanged
+      // when the endpoint does not publish usable language tags.
+      const hints =
+        entry.languages ??
+        entry.supported_languages ??
+        agent.languages ??
+        agent.supported_languages;
+      const languages = Array.isArray(hints)
+        ? hints
+            .slice(0, 32)
+            .filter(
+              (tag) =>
+                typeof tag === "string" &&
+                /^[a-z]{2,3}(?:-[a-z0-9]{2,8}){0,3}$/i.test(tag),
+            )
+            .map((tag) => tag.toLowerCase())
+        : [];
       conversations.push({
+        ...(languages.length && { languages }),
         type: entry.type,
         endpoint: endpoint(entry.endpoint),
         description: string(entry.description),
