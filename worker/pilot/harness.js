@@ -22,6 +22,47 @@ function storage() {
   return store;
 }
 
+// A deterministic, offline stand-in for the gateway in local tests.
+export function pilotModel(
+  answer = ({ goal, turns, draft, texts }) => {
+    if (texts) return { translations: texts };
+    if (draft) return { publicRead: !/환불해|주문해|^예$/.test(goal) };
+    if (turns)
+      return turns.length
+        ? { action: "stop" }
+        : {
+            action: "ask",
+            text:
+              (goal === "Shipping cost?" ? "배송비" : goal) +
+              "에 관한 일반적인 정보를 알려 주세요.",
+          };
+    return { name: "get_price", args: {} };
+  },
+) {
+  return {
+    gateway: () => ({
+      run: async ([{ query }]) => {
+        const input = query.input.at(-1).content;
+        let data;
+        try {
+          data = JSON.parse(input);
+        } catch {
+          data = {};
+        }
+        const result = answer(data, query);
+        return Response.json({
+          status: "completed",
+          output: [
+            {
+              content: [{ type: "output_text", text: JSON.stringify(result) }],
+            },
+          ],
+        });
+      },
+    }),
+  };
+}
+
 export function pilot(identifier = "https://shop.example") {
   const devices = [device(), device()],
     stores = new Map();
@@ -46,24 +87,7 @@ export function pilot(identifier = "https://shop.example") {
         ],
       },
     }),
-    AI: {
-      gateway: () => ({
-        run: async () =>
-          Response.json({
-            status: "completed",
-            output: [
-              {
-                content: [
-                  {
-                    type: "output_text",
-                    text: '{"name":"get_price","args":{}}',
-                  },
-                ],
-              },
-            ],
-          }),
-      }),
-    },
+    AI: pilotModel(),
     VAULT: {
       getByName(id) {
         if (!stores.has(id)) stores.set(id, storage());
