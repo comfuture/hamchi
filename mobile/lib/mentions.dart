@@ -84,63 +84,11 @@ class _SuggestionsState extends State<MentionSuggestions> {
       offline = false;
     });
     try {
-      final result = await widget.api.post('/connections', {'op': 'suggest'});
+      final targets = await _loadTargets(widget.api);
       if (!mounted) return;
-      final providers = {
-        for (final p in (result['providers'] as List).cast<Json>()) p['id']: p,
-      };
-      final connected = <String>{};
-      entries.clear();
-      for (final s in result['skills']) {
-        final name = s['name'] as String;
-        entries.add((
-          name: name,
-          key: name.toLowerCase(),
-          skill: true,
-          description: '스킬',
-          setup: null,
-        ));
-      }
-      for (final row in (result['companies'] as List? ?? const [])) {
-        final mention = row['mention'] as String;
-        entries.add((
-          name: mention,
-          key: "$mention ${row['label']} ${row['domain']}".toLowerCase(),
-          description: switch (row['channel']) {
-            'conversation' => '기업 대화',
-            'web' => '기업 웹 조회',
-            'openapi' => '기업 OpenAPI 조회',
-            _ => '기업 조회',
-          },
-          skill: false,
-          setup: null,
-        ));
-      }
-      for (final row in result['items']) {
-        final p = providers[row['provider']];
-        final name = (row['mention'] ?? p?['label'] ?? row['label']) as String;
-        if (p != null) connected.add(p['id']);
-        entries.add((
-          name: name,
-          key: "$name ${row['provider'] ?? ''}".toLowerCase(),
-          description: "연결됨 · ${labels[row['kind']]}",
-          skill: false,
-          setup: null,
-        ));
-      }
-      for (final p in providers.values) {
-        if (connected.contains(p['id']) ||
-            (p['methods'] as List).isEmpty && p['endpoint'] == null) {
-          continue;
-        }
-        entries.add((
-          name: p['label'] as String,
-          key: "${p['label']} ${p['id']}".toLowerCase(),
-          description: '커넥터 연결',
-          skill: false,
-          setup: p,
-        ));
-      }
+      entries
+        ..clear()
+        ..addAll(targets);
     } catch (_) {
       offline = true;
       entries.clear();
@@ -339,4 +287,149 @@ class _SuggestionsState extends State<MentionSuggestions> {
       ),
     );
   }
+}
+
+Future<List<_Target>> _loadTargets(Api api) async {
+  final entries = <_Target>[];
+  final result = await api.post('/connections', {'op': 'suggest'});
+
+  final providers = {
+    for (final p in (result['providers'] as List).cast<Json>()) p['id']: p,
+  };
+  final connected = <String>{};
+
+  for (final s in result['skills']) {
+    final name = s['name'] as String;
+    entries.add((
+      name: name,
+      key: name.toLowerCase(),
+      skill: true,
+      description: '스킬',
+      setup: null,
+    ));
+  }
+  for (final row in (result['companies'] as List? ?? const [])) {
+    final mention = row['mention'] as String;
+    entries.add((
+      name: mention,
+      key: "$mention ${row['label']} ${row['domain']}".toLowerCase(),
+      description: switch (row['channel']) {
+        'conversation' => '기업 대화',
+        'web' => '기업 웹 조회',
+        'openapi' => '기업 OpenAPI 조회',
+        _ => '기업 조회',
+      },
+      skill: false,
+      setup: null,
+    ));
+  }
+  for (final row in result['items']) {
+    final p = providers[row['provider']];
+    final name = (row['mention'] ?? p?['label'] ?? row['label']) as String;
+    if (p != null) connected.add(p['id']);
+    entries.add((
+      name: name,
+      key: "$name ${row['provider'] ?? ''}".toLowerCase(),
+      description: "연결됨 · ${labels[row['kind']]}",
+      skill: false,
+      setup: null,
+    ));
+  }
+  for (final p in providers.values) {
+    if (connected.contains(p['id']) ||
+        (p['methods'] as List).isEmpty && p['endpoint'] == null) {
+      continue;
+    }
+    entries.add((
+      name: p['label'] as String,
+      key: "${p['label']} ${p['id']}".toLowerCase(),
+      description: '커넥터 연결',
+      skill: false,
+      setup: p,
+    ));
+  }
+  return entries;
+}
+
+Future<String?> pickConnector(BuildContext context, Api api) =>
+    showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: surface,
+      builder: (_) => _ConnectorPicker(api),
+    );
+
+class _ConnectorPicker extends StatefulWidget {
+  const _ConnectorPicker(this.api);
+  final Api api;
+  @override
+  State<_ConnectorPicker> createState() => _ConnectorPickerState();
+}
+
+class _ConnectorPickerState extends State<_ConnectorPicker> {
+  Future<List<_Target>>? catalog;
+  void reload() => setState(() => catalog = null);
+
+  Future<void> select(_Target target) async {
+    if (target.setup case final Json provider) {
+      if (!await showProviderForm(context, widget.api, provider)) return;
+    }
+    if (mounted) Navigator.pop(context, target.name);
+  }
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ListTile(
+          title: const Text('커넥터 추가', style: bold),
+          trailing: TextButton(
+            onPressed: () async {
+              if (await addConnection(context, widget.api) && mounted) reload();
+            },
+            child: const Text('직접 추가'),
+          ),
+        ),
+        Flexible(
+          child: FutureBuilder(
+            future: catalog ??= _loadTargets(widget.api),
+            builder: (context, snapshot) {
+              if (snapshot.connectionState != ConnectionState.done) {
+                return const LinearProgressIndicator();
+              }
+              if (snapshot.hasError) {
+                return TextButton(
+                  onPressed: reload,
+                  child: const Text('다시 불러오기'),
+                );
+              }
+              final connectors = snapshot.requireData
+                  .where((e) => !e.skill)
+                  .toList();
+              if (connectors.isEmpty) {
+                return const ListTile(title: Text('사용 가능한 커넥터가 없어요.'));
+              }
+              return ListView.builder(
+                shrinkWrap: true,
+                itemCount: connectors.length,
+                itemBuilder: (context, index) {
+                  final target = connectors[index];
+                  return ListTile(
+                    leading: Icon(
+                      target.setup == null ? Icons.link : Icons.add,
+                      color: lilac,
+                    ),
+                    title: Text(target.name),
+                    subtitle: Text(target.description),
+                    onTap: () => select(target),
+                  );
+                },
+              );
+            },
+          ),
+        ),
+      ],
+    ),
+  );
 }

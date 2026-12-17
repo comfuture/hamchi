@@ -6,6 +6,8 @@ import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:image_picker/image_picker.dart';
+import 'chat_attachments.dart';
 import 'style.dart';
 import 'api.dart';
 import 'play_enrollment.dart';
@@ -57,7 +59,8 @@ Future<void> main() async {
 }
 
 class Chat extends StatefulWidget {
-  const Chat(this.api, {super.key});
+  const Chat(this.api, {this.pickPhoto = pickChatPhoto, super.key});
+  final Future<Uint8List?> Function(ImageSource) pickPhoto;
   final Api api;
   @override
   State<Chat> createState() => ChatState();
@@ -70,6 +73,8 @@ class ChatState extends State<Chat> {
   final input = TextEditingController(), scroll = ScrollController();
   final messages = <Json>[];
   bool busy = false;
+  bool picking = false;
+  Uint8List? photo;
   final draft = ValueNotifier('');
   Timer? _paint;
   int? _streamedTurn;
@@ -176,6 +181,7 @@ class ChatState extends State<Chat> {
   void initState() {
     super.initState();
     if (Platform.isAndroid) {
+      unawaited(loadPhoto(recoverChatPhoto));
       unawaited(
         api.ensureRegistered().catchError((_) {
           if (mounted) toast(context, PlayVerificationFailed.message);
@@ -305,21 +311,40 @@ class ChatState extends State<Chat> {
   }
 
   Future<void> submit(String text) async {
-    if (busy || browsers.active?.credential != null || text.trim().isEmpty) {
+    final attachment = photo;
+    if (busy ||
+        picking ||
+        browsers.active?.credential != null ||
+        (text.trim().isEmpty && attachment == null)) {
       return;
     }
+    if (attachment != null && RegExp(r'(?:^|\s)@\S').hasMatch(text)) {
+      toast(context, '사진과 @멘션은 따로 보내 주세요.');
+      return;
+    }
+    photo = null;
     input.clear();
     FocusScope.of(context).unfocus();
     busy = true;
     HapticFeedback.lightImpact();
     final turn = DateTime.now().millisecondsSinceEpoch;
-    add(true, text.trim(), turn: turn);
+    final caption = text.trim();
+    add(
+      true,
+      attachment == null
+          ? caption
+          : caption.isEmpty
+          ? '📷 사진'
+          : '📷 $caption',
+      turn: turn,
+    );
     try {
       await api.memory.beforeTurn();
       if (!mounted) return;
       final body = {
         ...api.memory.request(messages),
         'agent': true,
+        if (attachment != null) 'photo': base64Encode(attachment),
         'tableColumns': replyColumns(context),
       };
       final partial = StringBuffer();
@@ -428,7 +453,7 @@ class ChatState extends State<Chat> {
     if (mounted) bottom();
   }
 
-  void useSkill(String name) {
+  void useMention(String name) {
     if (!mounted) return;
     final next = '@$name ${input.text}';
     input.value = TextEditingValue(
@@ -439,11 +464,11 @@ class ChatState extends State<Chat> {
 
   Future<void> openSkills([Json? action]) async {
     final selected = await push<String>(SkillsPage(api, action: action));
-    if (selected != null) useSkill(selected);
+    if (selected != null) useMention(selected);
   }
 
   void openConnections() =>
-      push(Connectors(api, openBrowser, onSkill: useSkill));
+      push(Connectors(api, openBrowser, onSkill: useMention));
   void profile() => showModalBottomSheet(
     context: context,
     showDragHandle: true,
@@ -494,12 +519,47 @@ class ChatState extends State<Chat> {
       ),
     ),
   );
-  void tools() => showModalBottomSheet(
-    context: context,
-    showDragHandle: true,
-    builder: (_) =>
-        SafeArea(child: ListView(shrinkWrap: true, children: links())),
-  );
+  Future<void> loadPhoto(Future<Uint8List?> Function() load) async {
+    setState(() => picking = true);
+    try {
+      final selected = await load();
+      if (selected != null && mounted) setState(() => photo = selected);
+    } on PlatformException catch (error) {
+      if (!mounted) return;
+      toast(
+        context,
+        error.code.contains('access')
+            ? '설정에서 카메라 또는 사진 접근을 허용해 주세요.'
+            : '사진을 가져오지 못했어요. 다시 시도해 주세요.',
+      );
+    } catch (_) {
+      if (mounted) toast(context, '사진을 읽지 못했어요. 다른 사진을 선택해 주세요.');
+    } finally {
+      if (mounted) setState(() => picking = false);
+    }
+  }
+
+  Future<void> attach() async {
+    composerFocus.unfocus();
+    final action = await chooseAttachment(context);
+    if (!mounted || action == null) return;
+    if (action == ChatAttachment.connector) {
+      if (photo != null) {
+        toast(context, '사진을 보내거나 삭제한 뒤 커넥터를 추가해 주세요.');
+        return;
+      }
+      final name = await pickConnector(context, api);
+      if (!mounted || name == null) return;
+      useMention(name);
+      composerFocus.requestFocus();
+      return;
+    }
+    final source = action == ChatAttachment.camera
+        ? ImageSource.camera
+        : ImageSource.gallery;
+    await loadPhoto(() => widget.pickPhoto(source));
+  }
+
   List<Widget> links() => [
     for (final row in <(IconData, String, VoidCallback)>[
       (CupertinoIcons.compass, '둘러보기', explore),
@@ -656,8 +716,8 @@ class ChatState extends State<Chat> {
               isApple(context)
                   ? CupertinoIcons.plus
                   : Icons.add_circle_outline_rounded,
-              tools,
-              '도구',
+              picking ? null : attach,
+              '사진 또는 커넥터 추가',
               size: 40,
               fill: Colors.transparent,
             ),
@@ -686,7 +746,7 @@ class ChatState extends State<Chat> {
               valueListenable: input,
               builder: (_, v, _) => AnimatedSwitcher(
                 duration: const Duration(milliseconds: 200),
-                child: v.text.trim().isEmpty
+                child: v.text.trim().isEmpty && photo == null
                     ? Round(
                         isApple(context)
                             ? CupertinoIcons.phone
@@ -702,7 +762,7 @@ class ChatState extends State<Chat> {
                         isApple(context)
                             ? Icons.arrow_upward_rounded
                             : Icons.send_rounded,
-                        busy ? null : () => submit(v.text),
+                        busy || picking ? null : () => submit(input.text),
                         '보내기',
                         key: const ValueKey('send'),
                         size: 40,
@@ -777,7 +837,8 @@ class ChatState extends State<Chat> {
                             ),
                           ),
                         ],
-                        if (messages.isEmpty) Arrive(starters()),
+                        if (messages.isEmpty && photo == null)
+                          Arrive(starters()),
                         for (final (i, m) in messages.indexed) ...[
                           if (i == 0 ||
                               m['time'] - messages[i - 1]['time'] > 1800000)
@@ -956,7 +1017,12 @@ class ChatState extends State<Chat> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                MentionSuggestions(api, input, composerFocus),
+                if (picking)
+                  const LinearProgressIndicator()
+                else if (photo case final bytes?)
+                  PhotoPreview(bytes, () => setState(() => photo = null))
+                else
+                  MentionSuggestions(api, input, composerFocus),
                 composer(),
               ],
             ),
