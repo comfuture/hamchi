@@ -269,6 +269,7 @@ export async function executeConnector(
   throw Error("connector");
 }
 export function visibleEntry({
+  poppyNeed,
   binding,
   operation,
   menu,

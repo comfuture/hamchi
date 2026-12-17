@@ -75,8 +75,11 @@ async function exchange(env, issuer, target, fields, key) {
       nonce = challenge;
       continue;
     }
-    if (res.status === 400 && data.error === "invalid_grant")
-      return { error: "invalid_grant" };
+    if (
+      res.status === 400 &&
+      ["invalid_grant", "invalid_target", "invalid_scope"].includes(data.error)
+    )
+      return { error: data.error };
     throw Error("OAuth request refused");
   }
 }

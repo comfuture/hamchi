@@ -1,3 +1,4 @@
+import { decision } from "./poppy-access.js";
 import { conversationActions } from "./poppy-conversation.js";
 import { executePoppy, pilotEnabled } from "./poppy-jobs.js";
 import {
@@ -14,11 +15,19 @@ import { readPublicPage } from "./browser.js";
 import { runSearches } from "./task-search.js";
 import { taskSearch } from "./ai.js";
 
-export async function startJob(env, { owner, vault }, body, goal, binding) {
+export async function startJob(
+  env,
+  { owner, vault },
+  body,
+  goal,
+  binding,
+  resumeId,
+) {
   const user = body.messages?.at(-1);
   if (user?.role !== "user" || !user.content?.trim())
     throw Error("missing request");
   if (!(await vault.allow("new_job", 10))) throw Error("daily limit");
+  if (resumeId && !(await vault.claimPoppyResume(resumeId))) return null;
   const id = crypto.randomUUID();
   const message = user.content.slice(0, 2800);
   await vault.taskEvent(id, 0, {
@@ -71,13 +80,47 @@ export async function jobRequest(env, access, body) {
       await instance.terminate().catch(() => {});
     }
   } else if (body.op === "status") return vault.taskStatus(id);
-  else if (body.op !== "get" && body.op !== "conversation") return null;
+  else if (!["get", "conversation", "poppy-resume"].includes(body.op))
+    return null;
   const data = await vault.task(id);
   const binding = data.entries[0]?.binding;
-  const conversation =
-    pilotEnabled(env) && (data.status === "complete" || data.status === "failed")
+  let consent = pilotEnabled(env)
+    ? await decision(vault, access.owner, data, binding)
+    : null;
+  if (body.op === "poppy-resume") {
+    if (!consent?.authorized || body.confirmation !== consent.info.confirmation)
+      return null;
+    return startJob(
+      env,
+      access,
+      { messages: [{ role: "user", content: data.entries[0].message }] },
+      null,
+      {
+        ...binding,
+        authorized: consent.authorized,
+        ...(binding.channel === "conversation" && {
+          turn: {
+            root: binding.turn?.root ?? id,
+            parent: id,
+            mode: "authorize",
+          },
+        }),
+      },
+      id,
+    );
+  }
+  let conversation =
+    pilotEnabled(env) &&
+    (data.status === "complete" || data.status === "failed")
       ? await conversationActions(vault, access.owner, id, binding)
       : null;
+  if (conversation && binding.authorized) {
+    const current = await vault.poppyAccount(access.owner, binding.id);
+    if (current?.account !== binding.authorized.account) {
+      conversation = null;
+      consent = { info: { blocked: true, domain: binding.domain, scopes: [] } };
+    }
+  }
   if (body.op === "conversation") {
     if (!conversation) return null;
     const { mode, topic } = body;
@@ -108,6 +151,7 @@ export async function jobRequest(env, access, body) {
   return {
     ...data,
     ...(conversation && { conversation }),
+    ...(consent && { authorization: consent.info }),
     entries: data.entries.map(visibleEntry),
   };
 }

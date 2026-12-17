@@ -238,6 +238,21 @@ export class Vault extends DurableObject {
   get grants() {
     return (this._grants ??= new PoppyGrants(this));
   }
+  poppyAccount(owner, id) {
+    return this.grants.run(() => this.grants.account(owner, id));
+  }
+  poppyAccess(owner, id, request) {
+    return this.grants.refresh(owner, id, request);
+  }
+  async claimPoppyResume(id) {
+    return this.ctx.storage.transaction(async (tx) => {
+      const key = "task:" + id;
+      const head = await tx.get(key);
+      if (head?.status !== "complete" || head.resumed) return false;
+      await tx.put(key, { ...head, resumed: true });
+      return true;
+    });
+  }
   poppyConnections(owner, body) {
     return this.grants.run(() =>
       body.op === "list"
