@@ -14,6 +14,13 @@ Worker의 `discoverCompany(domain, publicFetch)`는 [Poppy 1.0 §3](https://pers
 - 재조회가 실패하면 기존 신원을 유지하고 새 작업을 시작하지 마세요. 성공해도 식별자가 변경되면 기존 사용자 ID, 권한, 세션을 새 식별자에 연결하지 않습니다.
 - `protocol_version`은 선택한 최신 호환 1.x 문서 버전입니다. 이후 요청에 사용할 `client_version`은 1.0입니다.
 - `conversations`는 Poppy 대화, `apis`는 MCP와 OpenAPI 목록입니다. `web`에는 브라우저 연결 주소와 제한이, `tasks`에는 업무 안내 주소가 들어갑니다. `auth`는 발급자, 지원 범위, 범위 설명과 힌트, 로그인 방식 정보를 담습니다. `auth.disabled`이면 발급자 신원은 유지하되 로그인을 시작하지 않습니다.
-- 인식하지 못하는 선택 필드, 확장, 채널은 건너뜁니다. 호환 버전이 없으면 `unsupported version`, 인식 가능한 채널이 없으면 `unsupported channels` 오류가 발생합니다. 반환된 주소는 기업이 광고한 기능입니다. 이 단계에서는 연결 저장, 로그인, 로고 및 도구 조회, 대화, 브라우저 실행을 하지 않습니다.
+- 인식하지 못하는 선택 필드, 확장, 채널은 건너뜁니다. 호환 버전이 없으면 `unsupported version`, 인식 가능한 채널이 없으면 `unsupported channels` 오류가 발생합니다. 반환된 주소는 기업이 광고한 기능입니다. 탐색 함수는 로그인, 로고 및 도구 조회, 대화, 브라우저 실행을 하지 않습니다.
 
 검증은 `worker/`에서 `node --test poppy-discovery.test.js`로 실행합니다. 실제 기업 계정이나 키는 필요하지 않습니다.
+
+## 커넥터에서 사용하기
+
+1. Worker를 업데이트하기 전에 `0005_poppy_companies.sql`까지 D1 마이그레이션을 적용합니다. 기존 커넥터와 스킬 테이블은 변경하지 않습니다.
+2. 주소 차단이 적용되는 Cloudflare 배포 환경에서만 `POPPY_PUBLIC_FETCH` 값을 `enabled`로 설정합니다. 운영 환경 전용 설정을 유지하려면 `npx wrangler secret put POPPY_PUBLIC_FETCH`로 등록할 수 있습니다. 로컬 개발 환경에는 이 값을 넣지 않습니다. 설정이 없으면 외부 조회를 중단하며 저장된 목록 조회와 삭제는 가능합니다. 햄치의 클라이언트 서명 키는 탐색에 필요하지 않습니다.
+3. 설치별 서명이 있는 `/connections`에서 `poppy-preview`로 조회합니다. 앱에서 저장을 누르면 `poppy-save`가 다시 조회하고 사용자가 확인한 정보와 비교합니다. 기업 식별자, 주소 또는 기능이 달라지면 다시 확인해야 합니다.
+4. D1에는 입력 도메인, 기업 공개 정보 요약과 검증한 문서의 해시를 설치별로 보관합니다. 변경을 승인하면 새 참조 ID를 발급합니다. 목록의 `companies`는 실행할 수 있는 `items`와 분리됩니다. `poppy-delete`는 해당 설치의 참조만 삭제합니다.

@@ -93,6 +93,8 @@ HTTPS 페이지에서 로그인, 비밀번호, API 키 또는 토큰 입력란�
 
 **직접 추가**에서는 사이트 로그인, 계정 조회용 HTTPS API와 MCP를 등록합니다. API와 MCP는 Bearer 토큰 또는 인증 없이 연결할 수 있으며 응답 확인이나 MCP 초기화를 거칩니다. 리디렉션은 따라가지 않습니다. OAuth 발급과 자동 갱신은 지원하지 않습니다.
 
+**직접 추가 → Poppy**에서 기업 도메인을 입력하면 리디렉션 후 최종 도메인과 기업명, 로그인 방식, 제공 채널을 확인할 수 있습니다. 저장할 때 다시 조회하며 기업 정보나 연결 주소가 달라지면 새 정보를 확인한 뒤 저장합니다. **저장한 Poppy 기업**에서 다시 확인하거나 삭제할 수 있습니다. 현재는 기업 정보만 저장합니다. 로그인, 채팅 작업과 `@` 추천에는 사용하지 않습니다.
+
 연결 이름, 주소, 유형, 인증 방식과 참조 ID는 설치별 D1 레코드입니다. 아이디, 이메일, 비밀번호, 토큰은 해당 설치의 Cloud Vault에서 암호화합니다. 이름과 주소에는 민감한 값을 넣지 마세요. 기존 연결은 처음 조회할 때 같은 ID로 이전하고 읽기 검증 후 이전 암호문을 지웁니다.
 
 단순 방문, 일반 저장값, 쿠키만 담은 세션은 커넥터에 포함되지 않습니다. 로그인 세션 저장은 현재 호스트의 쿠키와 localStorage를 별도로 보관합니다. 상위 도메인 쿠키, 파티션 쿠키, IndexedDB, 복수 도메인 SSO와 기기 인증은 복원할 수 없습니다. 저장된 값은 입력한 페이지에서 읽을 수 있고 화면에 표시될 수 있습니다.
@@ -142,6 +144,7 @@ npm ci
 npx wrangler whoami
 # 새 환경은 npx wrangler d1 create hamchi-registry --location apac 로 생성한 뒤
 # wrangler.jsonc의 REGISTRY 바인딩에 해당 D1 ID를 지정합니다.
+# Poppy 기업 목록에는 0005_poppy_companies.sql까지 적용해야 합니다.
 npx wrangler d1 migrations apply hamchi-registry --remote
 npm test
 npx wrangler deploy

@@ -1,3 +1,4 @@
+import { companyRequest, listCompanies } from "./poppy-companies.js";
 import { resolveConnector, mentionTargets } from "./connector-task.js";
 import { SkillLibrary } from "./skills.js";
 import { routeSkill, selectSkill } from "./skill-chat.js";
@@ -193,6 +194,17 @@ export default {
           : reply(await run());
       }
       if (path === "/connections") {
+        if (typeof body.op === "string" && body.op.startsWith("poppy-")) {
+          // Only hosted Workers enforce public addresses after DNS resolution.
+          if (
+            body.op !== "poppy-delete" &&
+            env.POPPY_PUBLIC_FETCH !== "enabled"
+          )
+            return reply({ status: "unavailable" });
+          return reply(
+            await companyRequest(env.REGISTRY, access.owner, body, fetch),
+          );
+        }
         if (body.op === "suggest") {
           const catalog = await vault.catalog();
           const skills = await new SkillLibrary(
@@ -235,6 +247,7 @@ export default {
         } else if (body.op !== "list") return reply({}, 400);
         return reply({
           items: await vault.catalog(),
+          companies: await listCompanies(env.REGISTRY, access.owner),
           providers,
           skills: (
             await new SkillLibrary(env.REGISTRY, access.owner).list()
