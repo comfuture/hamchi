@@ -115,7 +115,7 @@ export class Registry {
   }
   async list() {
     const { results } = await this.sql(
-      "SELECT id,kind,label,provider,auth_method AS method,endpoint,credential_ref IS NOT NULL AS protected FROM connectors WHERE owner=? ORDER BY updated DESC",
+      "SELECT id,kind,label,provider,updated,auth_method AS method,endpoint,credential_ref IS NOT NULL AS protected FROM connectors WHERE owner=? ORDER BY updated DESC",
     ).all();
     return results.map((row) => ({
       ...row,
@@ -136,6 +136,7 @@ export class Registry {
         )
       : {};
     return {
+      updated: row.updated,
       origin: new URL(endpoint).origin,
       kind,
       label,

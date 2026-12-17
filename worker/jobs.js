@@ -1,3 +1,9 @@
+import {
+  approveStep,
+  executeConnector,
+  planConnector,
+  visibleEntry,
+} from "./connector-task.js";
 import { trackSkillRun } from "./skill-chat.js";
 import { sendCompletion, waitForRegistration } from "./fcm.js";
 import { WorkflowEntrypoint } from "cloudflare:workers";
@@ -6,7 +12,7 @@ import { readPublicPage } from "./browser.js";
 import { runSearches } from "./task-search.js";
 import { taskSearch } from "./ai.js";
 
-export async function startJob(env, { owner, vault }, body, goal) {
+export async function startJob(env, { owner, vault }, body, goal, binding) {
   const user = body.messages?.at(-1);
   if (user?.role !== "user" || !user.content?.trim())
     throw Error("missing request");
@@ -17,6 +23,7 @@ export async function startJob(env, { owner, vault }, body, goal) {
     kind: "user",
     message,
     goal: goal || message,
+    ...(binding ? { binding } : {}),
     ...(body.skill ? { skill: body.skill, skillName: body.skill.name } : {}),
     tableColumns: [2, 3, 4].includes(body.tableColumns) ? body.tableColumns : 3,
     instructions: String(body.instructions || "").slice(0, 1200),
@@ -45,6 +52,10 @@ export async function jobRequest(env, access, body) {
   if (body.op === "start") return startJob(env, access, body);
   const id = body.id;
   if (!/^[a-f0-9-]{36}$/.test(id) || !(await vault.taskStatus(id))) return null;
+  if (body.op === "approval") {
+    if (!(await approveStep(env, vault, id, body.seq, body.allow))) return null;
+    return { ok: true };
+  }
   if (body.op === "cancel") {
     if (
       await vault.taskEvent(
@@ -62,9 +73,7 @@ export async function jobRequest(env, access, body) {
   const data = await vault.task(id);
   return {
     ...data,
-    entries: data.entries.map(
-      ({ instructions, goal, tableColumns, skill, ...entry }) => entry,
-    ),
+    entries: data.entries.map(visibleEntry),
   };
 }
 
@@ -137,8 +146,13 @@ export class AgentJob extends WorkflowEntrypoint {
             const log = await vault().task(id);
             if (log.status !== "running") return null;
             // A retry after a committed event must replay the existing decision.
-            if (log.seq >= n) return log.entries[n]?.tool;
-            const a = await decide(this.env, log.entries, i === maxSteps);
+            if (log.seq >= n)
+              return log.entries[n]?.approval
+                ? "approval"
+                : log.entries[n]?.tool;
+            const a = log.entries[0].binding
+              ? await planConnector(this.env, log.entries)
+              : await decide(this.env, log.entries, i === maxSteps);
             const done = a.tool === "finish";
             await vault().taskEvent(
               id,
@@ -148,13 +162,25 @@ export class AgentJob extends WorkflowEntrypoint {
             );
             // Only checkpoint the tool name. Keep commands and answers in
             // the encrypted event stream instead of workflow step outputs.
-            return a.tool;
+            return a.approval ? "approval" : a.tool;
           },
         );
         if (!plannedTool) return;
         if (plannedTool === "finish") {
           await notify("complete");
           return;
+        }
+        let approved = false;
+        if (plannedTool === "approval") {
+          try {
+            const event = await step.waitForEvent("confirm-" + n, {
+              type: "approval-" + n,
+              timeout: "15 minutes",
+            });
+            approved = event.payload?.allow === true;
+          } catch {
+            /* Unanswered requests expire without executing. */
+          }
         }
         for (let attempt = 0; attempt < 12; attempt++) {
           const state = await step.do(
@@ -165,20 +191,40 @@ export class AgentJob extends WorkflowEntrypoint {
               if (task.status !== "running") return "stop";
               if (task.seq > n) return "next";
               const action = task.entries[0];
-              if (action?.tool !== plannedTool) throw Error("stale action");
+              if (
+                (action?.approval ? "approval" : action?.tool) !== plannedTool
+              )
+                throw Error("stale action");
+              const connected = ["login", "api", "mcp"].includes(action.tool);
               let result;
               try {
-                result = await execute(this.env, owner, action);
+                if (connected) {
+                  const first = (await vault().task(id)).entries[0];
+                  result = await executeConnector(
+                    this.env,
+                    vault(),
+                    first,
+                    action,
+                    approved,
+                  );
+                } else result = await execute(this.env, owner, action);
               } catch {
-                result = {
-                  failed: true,
-                  output:
-                    action.tool === "browser"
-                      ? "브라우저를 시작하거나 페이지를 읽지 못했어요. 기존 검색 근거나 다른 공개 출처를 활용하세요."
-                      : action.tool === "search"
-                        ? "검색 서비스에서 결과를 받지 못했어요. 이미 확인한 출처를 활용하거나 공개 원문을 열어 보세요."
-                        : "셸을 실행하지 못했어요. 입력과 실행 환경을 확인해 주세요.",
-                };
+                result = connected
+                  ? {
+                      terminal: true,
+                      failed: true,
+                      output:
+                        "커넥터 응답을 확인하지 못했어요. 인증 상태와 서비스 권한을 확인해 주세요. 중복 실행을 피하기 위해 재시도하지 않았어요.",
+                    }
+                  : {
+                      failed: true,
+                      output:
+                        action.tool === "browser"
+                          ? "브라우저를 시작하거나 페이지를 읽지 못했어요. 기존 검색 근거나 다른 공개 출처를 활용하세요."
+                          : action.tool === "search"
+                            ? "검색 서비스에서 결과를 받지 못했어요. 이미 확인한 출처를 활용하거나 공개 원문을 열어 보세요."
+                            : "셸을 실행하지 못했어요. 입력과 실행 환경을 확인해 주세요.",
+                    };
               }
               if (result.busy) {
                 if (attempt < 11) return "wait";

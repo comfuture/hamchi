@@ -1,3 +1,4 @@
+import { resolveConnector, mentionTargets } from "./connector-task.js";
 import { SkillLibrary } from "./skills.js";
 import { routeSkill, selectSkill } from "./skill-chat.js";
 import { providers } from "./providers.js";
@@ -26,6 +27,36 @@ const limits = {
   "/memory": 48,
   "/messaging": 120,
 };
+async function connectorRequest(env, access, body) {
+  const text = body.messages?.at(-1)?.content;
+  if (
+    typeof text !== "string" ||
+    !/(?:^|\s)@/.test(text) ||
+    body.observation ||
+    body.tool
+  )
+    return null;
+  const skills = await new SkillLibrary(env.REGISTRY, access.owner).list();
+  const names = skills
+    .filter((s) => s.enabled || s.connector)
+    .map((s) => s.name);
+  const { binding, reply } = await resolveConnector(access.vault, body, names);
+  if (reply) return reply;
+  if (!binding) return null;
+  const explicit = names.find(
+    (name) =>
+      text.split(/\s+/).includes("@" + name) ||
+      text.startsWith("/" + name + " "),
+  );
+  if (explicit)
+    body.skill = await selectSkill(
+      new SkillLibrary(env.REGISTRY, access.owner),
+      explicit,
+    );
+  const result = await startJob(env, access, body, null, binding);
+  if (explicit) result.skillName = explicit;
+  return result;
+}
 export default {
   async fetch(req, env, ctx) {
     const path = new URL(req.url).pathname;
@@ -121,6 +152,8 @@ export default {
       if (path === "/tasks") {
         delete body.skill;
         if (body.op === "start") {
+          const connected = await connectorRequest(env, access, body);
+          if (connected) return reply(connected);
           const { selected } = await routeSkill(env, access.owner, body);
           if (selected) body.skill = selected;
         }
@@ -131,6 +164,8 @@ export default {
         const run = async (emit) => {
           delete body.skill;
           if (body.agent === true && !body.tool) {
+            const connected = await connectorRequest(env, access, body);
+            if (connected) return connected;
             const route =
               body.observation && body.skillName
                 ? {
@@ -161,12 +196,15 @@ export default {
             access.owner,
           ).list();
           return reply({
-            items: catalog.map(({ id, kind, provider, label }) => ({
-              id,
-              kind,
-              provider,
-              label,
-            })),
+            items: mentionTargets(catalog).map(
+              ({ id, kind, provider, label, mention }) => ({
+                mention,
+                id,
+                kind,
+                provider,
+                label,
+              }),
+            ),
             providers,
             skills: skills
               .filter((s) => s.enabled || s.connector)
