@@ -3,6 +3,7 @@ import { SkillLibrary } from "./skills.js";
 import { routeSkill, selectSkill } from "./skill-chat.js";
 import { providers } from "./providers.js";
 import { streamChat } from "./chat-stream.js";
+import { poppyIdentity } from "./poppy-identity.js";
 import { enroll } from "./integrity.js";
 import { registerDevice } from "./fcm.js";
 import { connection, checkConnection, kinds } from "./connections.js";
@@ -59,7 +60,10 @@ async function connectorRequest(env, access, body) {
 }
 export default {
   async fetch(req, env, ctx) {
-    const path = new URL(req.url).pathname;
+    const url = new URL(req.url);
+    const path = url.pathname;
+    const identity = await poppyIdentity(req, env, url);
+    if (identity) return identity;
     if (path === "/enroll") {
       if (req.method !== "POST") return reply({}, 405);
       if (Number(req.headers.get("content-length")) > 24000)
