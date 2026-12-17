@@ -109,6 +109,7 @@ class _SuggestionsState extends State<MentionSuggestions> {
           description: switch (row['channel']) {
             'conversation' => '기업 대화',
             'web' => '기업 웹 조회',
+            'openapi' => '기업 OpenAPI 조회',
             _ => '기업 조회',
           },
           skill: false,

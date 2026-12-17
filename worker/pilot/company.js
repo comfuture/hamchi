@@ -59,7 +59,12 @@ export function company(lookup, identifier = host) {
     events = [],
     checks = [];
   let keys,
+    descriptions = 0,
     interrupted = false;
+  const hasOpenApi = () =>
+    doc.apis.some(
+      (a) => a.type === "openapi" && a.url === host + "/openapi.json",
+    );
   const state = { doc, checks, refuse: false };
   async function handle(address, init) {
     const url = new URL(address);
@@ -68,6 +73,27 @@ export function company(lookup, identifier = host) {
     if (path === "/.well-known/poppy.json") return Response.json(doc);
     if (path === "/.well-known/oauth-protected-resource")
       return new Response(null, { status: 404 });
+    if (path === "/openapi.json" && hasOpenApi()) {
+      assert.equal(init?.method ?? "GET", "GET");
+      assert.equal(url.search, "");
+      const headers = new Headers(init?.headers);
+      for (const name of ["Poppy-Session", "Authorization", "Cookie", "DPoP"])
+        assert.ok(!headers.has(name));
+      descriptions++;
+      return Response.json({
+        openapi: "3.1.0",
+        info: { title: "Catalog", version: "1.0" },
+        servers: [{ url: host + "/catalog" }],
+        paths: {
+          "/price": {
+            get: {
+              operationId: "get_price",
+              responses: { 200: { description: "OK" } },
+            },
+          },
+        },
+      });
+    }
     const { method, headers } = init;
     assert.equal(headers.get("Poppy-Version"), "1.0");
     assert.ok(!headers.has("authorization") && !headers.has("cookie"));
@@ -105,6 +131,12 @@ export function company(lookup, identifier = host) {
     checks.push({ path, sid, sub });
     if (state.refuse) return new Response(null, { status: 403 });
     if (path === "/tasks") return Response.json({});
+    if (path === "/catalog/price" && hasOpenApi()) {
+      assert.equal(method, "GET");
+      assert.equal(url.search, "");
+      assert.equal(init.body, undefined);
+      return Response.json({ price: "700원", token: "pilot-openapi-secret" });
+    }
     if (path === "/mcp") {
       if (method === "DELETE") return new Response(null, { status: 204 });
       const rpc = JSON.parse(init.body);
@@ -190,6 +222,11 @@ export function company(lookup, identifier = host) {
         turns: receipts.size,
         requests: checks.filter((c) => c.path === "/ask").length,
         reads: checks.filter((c) => c.path === "/mcp").length,
+        ...(hasOpenApi() && {
+          descriptions,
+          openapiReads: checks.filter((c) => c.path === "/catalog/price")
+            .length,
+        }),
       };
     },
   });
