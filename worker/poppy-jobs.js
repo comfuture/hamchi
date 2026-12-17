@@ -5,16 +5,19 @@ import { listCompanies, summarize } from "./poppy-companies.js";
 import { poppyTransport } from "./poppy-session.js";
 import { poppyAdapters } from "./poppy-adapters.js";
 
+export function pilotEnabled(env) {
+  return !!(
+    env.POPPY_PILOT === "enabled" &&
+    env.POPPY_PUBLIC_FETCH === "enabled" &&
+    env.POPPY_ORIGIN &&
+    env.POPPY_SIGNING_JWK &&
+    env.POPPY_JWKS &&
+    env.VAULT_KEY
+  );
+}
+
 export async function poppyTargets(env, owner, adapters = poppyAdapters) {
-  if (
-    !adapters.length ||
-    env.POPPY_PUBLIC_FETCH !== "enabled" ||
-    !env.POPPY_ORIGIN ||
-    !env.POPPY_SIGNING_JWK ||
-    !env.POPPY_JWKS ||
-    !env.VAULT_KEY
-  )
-    return [];
+  if (!adapters.length || !pilotEnabled(env)) return [];
   const companies = await listCompanies(env.REGISTRY, owner);
   return companies.flatMap((row) =>
     adapters
@@ -147,7 +150,7 @@ export async function executePoppy(
 ) {
   const b = first.binding;
   const adapter = adapters.find((a) => a.channel === b.channel);
-  if (!adapter || b.owner !== owner || env.POPPY_PUBLIC_FETCH !== "enabled")
+  if (!adapter || b.owner !== owner || !pilotEnabled(env))
     return stop(unavailable);
   const current = async () => {
     const row = await env.REGISTRY.prepare(

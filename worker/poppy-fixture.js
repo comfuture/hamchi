@@ -106,6 +106,7 @@ function verifySession(
 }
 
 export {
+  worker,
   Vault,
   clientId,
   jwksUri,
