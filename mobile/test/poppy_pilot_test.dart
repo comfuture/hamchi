@@ -140,7 +140,9 @@ void main() {
       await t.pumpWidget(MaterialApp(home: JobDetails(api, api.lastJob)));
       await api.sync(t);
       await tap('이어서 묻기');
-      await tap('배송비');
+      await t.enterText(field, '배송비');
+      await t.pump();
+      await tap('햄치에게 맡기기');
       expect(find.textContaining('3000원', findRichText: true), findsOneWidget);
       final report = await t.runAsync(() => api.send('report', {}));
       expect(report, {

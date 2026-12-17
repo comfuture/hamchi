@@ -1,6 +1,6 @@
 import { challenge, readPolicy, www, messages } from "./poppy-access.js";
 import { createHash } from "node:crypto";
-import { question, topics, translateReplies } from "./poppy-language.js";
+import { nextQuestion, translateReplies } from "./poppy-language.js";
 
 const paused = {
   authorization:
@@ -51,7 +51,11 @@ const labels = {
 export function conversationTurn(info, body) {
   const { mode, topic, text } = body;
   if (!info?.actions.includes(mode)) return;
-  if (mode === "ask" && !info.topics.includes(topic)) return;
+  if (
+    mode === "ask" &&
+    (typeof topic !== "string" || !topic.trim() || topic.length > 2000)
+  )
+    return;
   const speaking = mode === "direct" || mode === "speak";
   if (
     speaking &&
@@ -85,7 +89,7 @@ export async function conversationActions(vault, owner, id, binding) {
   const active = state.direct ?? state;
   return {
     domain: binding.domain,
-    topics: modes.includes("ask") ? topics : [],
+    freeform: modes.includes("ask"),
     actions: modes,
     direct: !!state.direct,
     ended: !!active.closed,
@@ -201,6 +205,11 @@ async function applyPage(state, page, redact, hide, env, deadline) {
     const text = companyText(m.text, redact);
     if (!text) continue;
     replies.push({ human, text });
+    const latest = state.dialogue?.at(-1);
+    if (human || m.role !== "company" || m.author?.type !== "agent")
+      delete state.dialogue;
+    else if (latest && !state.direct && !state.account)
+      latest.reply = (latest.reply + "\n" + text).trim().slice(0, 3000);
   }
   const originals = replies.map((reply) => reply.text);
   const display =
@@ -336,6 +345,46 @@ async function run({ env, company, request, send, redact, thread, pause }) {
       (state.account && state.account !== binding.authorized?.account))
   )
     throw Error("Conversation changed");
+  const deadline = AbortSignal.timeout(60000);
+  const signal = AbortSignal.timeout(65000);
+  const sanitize = (value) => companyText(value, redact);
+  // The last public pair disambiguates a user's follow-up. Never consult
+  // verbatim sends, private threads, account data or the general chat.
+  const prior = () => {
+    if (
+      !state ||
+      state.operation !== "ask" ||
+      state.direct ||
+      state.account ||
+      binding.authorized ||
+      state.responder !== "agent" ||
+      !state.messages?.length ||
+      state.messages.some((m) => !["agent", "company"].includes(m.author))
+    )
+      return;
+    const question = state.messages.find((m) => m.author === "agent")?.text;
+    const reply = state.messages.at(-1);
+    if (question && reply.author === "company")
+      return {
+        question: sanitize(question).slice(0, 400),
+        reply: sanitize(reply.text.split("\n\n원문\n").at(-1)).slice(0, 1200),
+      };
+  };
+  const ask = (goal, turns, previous) =>
+    nextQuestion(
+      env,
+      {
+        goal,
+        turns,
+        previous,
+        service: {
+          description: sanitize(service.description).slice(0, 1200),
+          languages: service.languages,
+        },
+      },
+      sanitize,
+      deadline,
+    );
   const commit = async () => {
     state.revision++;
     if (!(await save(state))) throw Error("Stale conversation");
@@ -352,14 +401,17 @@ async function run({ env, company, request, send, redact, thread, pause }) {
         : state
     )
       throw Error("Stale turn");
-    const text = mode === "ask" && question(request, company, service);
-    if (text === null)
-      return "이 기업이 안내한 언어로는 아직 질문할 수 없어요.";
-    if (mode === "ask" && !text)
-      return (
-        "공개 정보만 문의할 수 있어요. 다음 중 한 가지를 입력해 주세요.\n" +
-        topics.join(" · ")
-      );
+    let text;
+    const previous = mode === "ask" ? prior() : undefined;
+    if (mode === "ask") {
+      if (request.length > 2000) return "질문을 2,000자 이내로 입력해 주세요.";
+      const proposal = await ask(request, [], previous);
+      if (proposal.action === "error")
+        return "질문을 준비하지 못했어요. 잠시 후 다시 시도해 주세요.";
+      if (proposal.action !== "ask")
+        return "기업에 문의할 공개 정보를 구체적으로 알려 주세요. 개인정보나 변경 요청은 제외해 주세요.";
+      text = proposal.text;
+    }
     state ??= {
       revision: 0,
       owner,
@@ -369,6 +421,10 @@ async function run({ env, company, request, send, redact, thread, pause }) {
       seen: [],
     };
     state.job = job;
+    if (mode !== "refresh") {
+      delete state.dialogue;
+      state.previous = previous;
+    }
     if (state.direct?.closed) {
       state.lastClosed = state.direct.id;
       delete state.direct;
@@ -387,6 +443,14 @@ async function run({ env, company, request, send, redact, thread, pause }) {
         // answers in their original jobs, even across cursor recovery.
         state.request = request;
         state.messages = [];
+        if (
+          !binding.authorized &&
+          service.access === "session" &&
+          !state.direct &&
+          (!state.id || state.responder === "agent") &&
+          (!state.handoff || state.handoff === "none")
+        )
+          state.dialogue = [{ question: text, reply: "" }];
       }
       prepare(state, mode, text, turn);
     }
@@ -407,6 +471,7 @@ async function run({ env, company, request, send, redact, thread, pause }) {
     return state.result;
   }
   const finish = async () => {
+    if (!state.dialogue || !state.waiting || state.pause) delete state.previous;
     capture();
     state.result =
       [state.reply, notice(state, binding.authorized)]
@@ -417,8 +482,6 @@ async function run({ env, company, request, send, redact, thread, pause }) {
   };
   const path = () =>
     endpoint.replace(/\/$/, "") + "/" + (state.direct ?? state).id;
-  const signal = AbortSignal.timeout(35000);
-  const deadline = AbortSignal.timeout(50000);
   const call = async (url, options = {}) => {
     const response = await send(url, { signal, ...options });
     const challengeHeader = www(response);
@@ -461,52 +524,52 @@ async function run({ env, company, request, send, redact, thread, pause }) {
     state.scope = readPolicy(env, company, endpoint).join(" ");
   }
   if (state.pause || state.closed || !state.waiting) return finish();
-  if (state.pending) {
-    hide(state.pending.id);
-    const suffix = state.closing
-      ? "/close"
-      : state.operation === "handoff"
-        ? "/handoff"
-        : state.operation === "cancel-handoff"
-          ? "/handoff/cancel"
-          : "/messages";
-    const url =
-      !state.id || state.pending.parent_conversation_id
-        ? endpoint
-        : path() + suffix;
-    if (state.pending.parent_conversation_id)
-      hide(state.pending.parent_conversation_id);
-    if (state.pending.user_requested_event_id)
-      hide(state.pending.user_requested_event_id);
-    const options = {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(state.pending),
-    };
-    let result;
-    for (let i = 0; i < 2; i++) {
-      try {
-        result = await call(url, options);
-        break;
-      } catch (e) {
-        if (e.message !== "Poppy transport failed") throw e;
-        if (i === 1) return finish();
-      }
-    }
-    if (state.pause || !state.waiting) return finish();
-    if ((state.direct ?? state).closed) {
-      state.pending = null;
-      state.waiting = false;
-      return finish();
-    }
-    accepted(state, result?.conversation_id);
-    await commit();
-  }
-  const active = state.direct ?? state;
-  hide(state.id);
-  hide(active.id);
   let recovered = false;
   for (let n = 0; n < 6; n++) {
+    if (state.pending) {
+      hide(state.pending.id);
+      const suffix = state.closing
+        ? "/close"
+        : state.operation === "handoff"
+          ? "/handoff"
+          : state.operation === "cancel-handoff"
+            ? "/handoff/cancel"
+            : "/messages";
+      const url =
+        !state.id || state.pending.parent_conversation_id
+          ? endpoint
+          : path() + suffix;
+      if (state.pending.parent_conversation_id)
+        hide(state.pending.parent_conversation_id);
+      if (state.pending.user_requested_event_id)
+        hide(state.pending.user_requested_event_id);
+      const options = {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(state.pending),
+      };
+      let result;
+      for (let i = 0; i < 2; i++) {
+        try {
+          result = await call(url, options);
+          break;
+        } catch (e) {
+          if (e.message !== "Poppy transport failed") throw e;
+          if (i === 1) return finish();
+        }
+      }
+      if (state.pause || !state.waiting) return finish();
+      if ((state.direct ?? state).closed) {
+        state.pending = null;
+        state.waiting = false;
+        return finish();
+      }
+      accepted(state, result?.conversation_id);
+      await commit();
+    }
+    const active = state.direct ?? state;
+    hide(state.id);
+    hide(active.id);
     const query = new URLSearchParams({ wait: "4" });
     if (active.cursor) {
       hide(active.cursor);
@@ -524,6 +587,33 @@ async function run({ env, company, request, send, redact, thread, pause }) {
       recovered = true;
       active.cursor = null;
     } else await applyPage(state, page, redact, hide, env, deadline);
+    // Only a settled, public AI reply can advance a dialogue. Save the
+    // cursor and the next immutable POST together before any network retry.
+    const turns = state.dialogue;
+    if (turns && !state.waiting) {
+      const eligible =
+        n < 5 &&
+        turns.length < 3 &&
+        turns.at(-1).reply &&
+        !binding.authorized &&
+        !state.account &&
+        !state.pause &&
+        !state.closed &&
+        !state.invitation &&
+        !state.direct &&
+        !state.linked &&
+        state.responder === "agent" &&
+        (state.handoff ?? "none") === "none" &&
+        !deadline.aborted;
+      const next =
+        eligible && (await ask(state.request, turns, state.previous));
+      if (next?.action === "ask") {
+        turns.push({ question: next.text, reply: "" });
+        state.waiting = true;
+        state.reply = "";
+        prepare(state, "ask", next.text);
+      } else delete state.dialogue;
+    }
     await commit();
     if (state.pause || !state.waiting) break;
   }

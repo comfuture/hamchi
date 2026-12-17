@@ -89,6 +89,30 @@ Future<void> _tap(WidgetTester t, String text) async {
 }
 
 void main() {
+  testWidgets(
+    'freeform questions delegate to Hamchi and never impersonate the user',
+    (t) async {
+      final api = _Exchange([
+        {..._parent, 'freeform': true, 'topics': []},
+        {..._parent, 'actions': []},
+      ]);
+      await _open(t, api);
+      await _tap(t, '이어서 묻기');
+      expect(find.text('그대로 보내기'), findsNothing);
+      await t.enterText(find.byType(TextField), '  반려동물과 함께 들어갈 수 있나요? ');
+      await t.pumpAndSettle();
+      await _tap(t, '햄치에게 맡기기');
+      expect(api.sent, [
+        {
+          'op': 'conversation',
+          'id': '0',
+          'mode': 'ask',
+          'topic': '반려동물과 함께 들어갈 수 있나요?',
+        },
+      ]);
+    },
+  );
+
   for (final accept in [true, false]) {
     testWidgets(
       'invitation requires explicit ${accept ? 'acceptance' : 'decline'}',

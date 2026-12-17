@@ -204,10 +204,14 @@ class _ConversationActions extends StatelessWidget {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (_) =>
-          _UserMessage(info['domain'], startDirect: mode == 'direct'),
+      builder: (_) => _UserMessage(info['domain'], mode: mode),
     );
-    if (context.mounted && text != null) act(mode, text: text);
+    if (!context.mounted || text == null) return;
+    if (mode == 'ask') {
+      act(mode, topic: text.trim());
+    } else {
+      act(mode, text: text);
+    }
   }
 
   @override
@@ -215,6 +219,7 @@ class _ConversationActions extends StatelessWidget {
     if (sending) return const LinearProgressIndicator();
     final direct = info['direct'] == true;
     final ended = info['ended'] == true;
+    final freeform = info['freeform'] == true;
     final topics = (info['topics'] as List? ?? []).cast<String>();
     // Older Workers only advertised topics. Never infer participation rights.
     final actions =
@@ -275,9 +280,13 @@ class _ConversationActions extends StatelessWidget {
                     onPressed: () => compose(context, 'speak'),
                     child: const Text('내 말 보내기'),
                   ),
-                if (!direct && actions.contains('ask') && topics.isNotEmpty)
+                if (!direct &&
+                    actions.contains('ask') &&
+                    (freeform || topics.isNotEmpty))
                   OutlinedButton(
-                    onPressed: () => ask(context, topics),
+                    onPressed: () => freeform
+                        ? compose(context, 'ask')
+                        : ask(context, topics),
                     child: const Text('이어서 묻기'),
                   ),
                 if (!direct && actions.contains('direct'))
@@ -315,9 +324,11 @@ class _ConversationActions extends StatelessWidget {
 }
 
 class _UserMessage extends StatefulWidget {
-  const _UserMessage(this.domain, {required this.startDirect});
+  const _UserMessage(this.domain, {required this.mode});
   final String domain;
-  final bool startDirect;
+  final String mode;
+  bool get startDirect => mode == 'direct';
+  bool get asking => mode == 'ask';
 
   @override
   State<_UserMessage> createState() => _UserMessageState();
@@ -340,15 +351,18 @@ class _UserMessageState extends State<_UserMessage> {
           Text(widget.domain, style: bold),
           const SizedBox(height: 8),
           Text(
-            widget.startDirect
+            widget.asking
+                ? '햄치가 기업에 맞게 질문하고 필요한 내용을 더 물어봐요. 공개 정보만 문의해 주세요.'
+                : widget.startDirect
                 ? '입력한 내용을 새 직접 대화로 그대로 보내요. 기업은 기존 대화도 볼 수 있어요.'
                 : '입력한 내용을 이 대화에만 그대로 보내요.',
           ),
           const SizedBox(height: 8),
-          const Text(
-            _notice,
-            style: TextStyle(color: muted, height: 1.45, fontSize: 13),
-          ),
+          if (!widget.asking)
+            const Text(
+              _notice,
+              style: TextStyle(color: muted, height: 1.45, fontSize: 13),
+            ),
           const SizedBox(height: 16),
           TextField(
             autofocus: true,
@@ -360,7 +374,7 @@ class _UserMessageState extends State<_UserMessage> {
             smartDashesType: SmartDashesType.disabled,
             decoration: InputDecoration(
               border: const OutlineInputBorder(),
-              hintText: '기업에 보낼 내용',
+              hintText: widget.asking ? '햄치가 대신 물어볼 내용' : '기업에 보낼 내용',
               counterText: '${draft.length} / 2000',
               errorText: draft.length > 2000 ? '2,000자 이내로 입력해 주세요.' : null,
             ),
@@ -371,7 +385,13 @@ class _UserMessageState extends State<_UserMessage> {
             onPressed: draft.trim().isEmpty || draft.length > 2000
                 ? null
                 : () => Navigator.pop(context, draft),
-            child: Text(widget.startDirect ? '보내고 직접 대화 시작' : '그대로 보내기'),
+            child: Text(
+              widget.asking
+                  ? '햄치에게 맡기기'
+                  : widget.startDirect
+                  ? '보내고 직접 대화 시작'
+                  : '그대로 보내기',
+            ),
           ),
         ],
       ),
