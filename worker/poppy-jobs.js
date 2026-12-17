@@ -1,7 +1,7 @@
 import { authorizer, messages } from "./poppy-access.js";
 import { clean } from "./connector-http.js";
 import { jsonResponse } from "./openai.js";
-import { discoverCompany, https } from "./poppy-discovery.js";
+import { discoverCompany, https, readDocument } from "./poppy-discovery.js";
 import { listCompanies, summarize } from "./poppy-companies.js";
 import { poppyTransport, sessionKey } from "./poppy-session.js";
 import { poppyAdapters } from "./poppy-adapters.js";
@@ -261,6 +261,25 @@ export async function executePoppy(
         poppyNeed = need;
       },
       ...(b.channel === "web" && { checkBrowser }),
+      ...(b.channel === "openapi" && {
+        readDescription: async (url) => {
+          await current();
+          if (!company.apis.some((a) => a.type === "openapi" && a.url === url))
+            throw Error("Unlisted description");
+          const response = await publicFetch(url, {
+            method: "GET",
+            credentials: "omit",
+            redirect: "manual",
+            headers: { Accept: "application/json" },
+            signal: AbortSignal.timeout(10000),
+          });
+          if (response.redirected || response.status !== 200) {
+            await response.body?.cancel();
+            throw Error("Invalid description");
+          }
+          return readDocument(response);
+        },
+      }),
       ...(b.channel === "conversation" && {
         thread: {
           job,
@@ -271,12 +290,13 @@ export async function executePoppy(
           hide: (value) => secrets.add(value),
         },
       }),
-      send: (target, { method, body, headers, signal } = {}) =>
+      send: (target, { method, body, headers, signal, route } = {}) =>
         send(b.channel === "web" ? "browser-authorize" : b.channel, target, {
           method,
           body,
           headers,
           signal,
+          route,
           authorize,
           beforeSend: async (ids) => {
             await guard(ids);

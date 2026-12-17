@@ -72,6 +72,15 @@ export async function serviceResource(company, channel, endpoint, publicFetch) {
     if (res.redirected || res.status !== 404) throw Error("invalid_target");
   }
   const exact = info?.resource === endpoint;
+  if (
+    channel === "openapi" &&
+    info &&
+    (!exact ||
+      (info.authorization_servers !== undefined &&
+        (!Array.isArray(info.authorization_servers) ||
+          !info.authorization_servers.includes(company.identifier))))
+  )
+    throw Error("invalid_target");
   if (channel === "mcp") {
     if (
       !exact ||
