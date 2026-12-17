@@ -112,8 +112,14 @@ void main() {
         String request,
         String result,
       ) async {
-        await t.enterText(field, '@상점');
-        await api.sync(t);
+        if (channel == 'conversation') {
+          await t.tap(find.byTooltip('사진 또는 커넥터 추가'));
+          await api.sync(t);
+          await tap('커넥터 추가');
+        } else {
+          await t.enterText(field, '@상점');
+          await api.sync(t);
+        }
         await tap(label);
         final prefix = t.widget<TextField>(field).controller!.text;
         expect(prefix, '@poppy:shop.example:$channel ');

@@ -178,6 +178,8 @@ export default {
       if (path === "/chat") {
         const run = async (emit) => {
           delete body.skill;
+          // Photo turns are private model input and never start connector or skill work.
+          if (body.photo !== undefined) return chat(env, body, emit);
           if (body.agent === true && !body.tool) {
             const connected = await connectorRequest(env, access, body);
             if (connected) return connected;

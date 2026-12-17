@@ -26,6 +26,10 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>채팅에 첨부할 사진을 찍을 때 카메라를 사용해요.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>채팅에 첨부할 사진을 선택할 때 앨범을 사용해요.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>햄치와 실시간으로 음성 대화를 할 때 마이크를 사용해요.</string>
 	<key>UIApplicationSceneManifest</key>

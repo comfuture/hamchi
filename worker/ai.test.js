@@ -434,3 +434,56 @@ test("invalid options, empty and failed DeepSeek lookups never start a second pa
   await assert.rejects(taskSearch(env, "Flutter", "ko"), /Search unavailable/);
   assert.equal(count, 2);
 });
+
+const png =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+test("a chat photo reaches only the latest user input and never enables tools", async () => {
+  const body = {
+    agent: true,
+    messages: [
+      { role: "user", content: "previous" },
+      { role: "assistant", content: "ok" },
+      { role: "user", content: "📷 무엇인가요?" },
+    ],
+    photo: png,
+  };
+  const env = mockModel((query, options) => {
+    assert.equal(query.tools, undefined);
+    assert.equal(query.stream, true);
+    assert.equal(options.gateway.collectLog, false);
+    assert.deepEqual(query.input.slice(1, -1), body.messages.slice(0, -1));
+    assert.deepEqual(query.input.at(-1).content, [
+      { type: "input_text", text: "📷 무엇인가요?" },
+      { type: "input_image", image_url: "data:image/png;base64," + png },
+    ]);
+    return { ...message("사진 설명"), usage: { total_tokens: 42 } };
+  });
+  assert.deepEqual(await chat(env, body, () => {}), {
+    mode: "answer",
+    text: "사진 설명",
+    contextTokens: 42,
+  });
+  assert.equal(body.messages.at(-1).content, "📷 무엇인가요?");
+});
+
+test("reject remote, malformed, oversized and misplaced photos before inference", async () => {
+  const body = {
+    agent: true,
+    messages: [{ role: "user", content: "📷 사진" }],
+    photo: png,
+  };
+  for (const invalid of [
+    { photo: "https://example.org/image.png" },
+    { photo: null },
+    { photo: png.slice(0, -1) },
+    { photo: png + "a".repeat(8 * 1024 * 1024) },
+    { messages: [{ role: "assistant", content: "old" }] },
+    { tool: "public_search" },
+    { observation: "page" },
+  ]) {
+    await assert.rejects(
+      chat({}, { ...body, ...invalid }),
+      /Invalid chat photo/,
+    );
+  }
+});
