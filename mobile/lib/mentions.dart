@@ -101,6 +101,16 @@ class _SuggestionsState extends State<MentionSuggestions> {
           setup: null,
         ));
       }
+      for (final row in (result['companies'] as List? ?? const [])) {
+        final mention = row['mention'] as String;
+        entries.add((
+          name: mention,
+          key: "$mention ${row['label']} ${row['domain']}".toLowerCase(),
+          description: row['channel'] == 'conversation' ? '기업 대화' : '기업 조회',
+          skill: false,
+          setup: null,
+        ));
+      }
       for (final row in result['items']) {
         final p = providers[row['provider']];
         final name = (row['mention'] ?? p?['label'] ?? row['label']) as String;

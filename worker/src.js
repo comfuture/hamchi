@@ -1,3 +1,4 @@
+import { poppyTargets } from "./poppy-jobs.js";
 import { companyRequest, listCompanies } from "./poppy-companies.js";
 import { resolveConnector, mentionTargets } from "./connector-task.js";
 import { SkillLibrary } from "./skills.js";
@@ -42,7 +43,15 @@ async function connectorRequest(env, access, body) {
   const names = skills
     .filter((s) => s.enabled || s.connector)
     .map((s) => s.name);
-  const { binding, reply } = await resolveConnector(access.vault, body, names);
+  const companies = /(?:^|\s)@poppy:/iu.test(text)
+    ? await poppyTargets(env, access.owner)
+    : [];
+  const { binding, reply } = await resolveConnector(
+    access.vault,
+    body,
+    names,
+    companies,
+  );
   if (reply) return reply;
   if (!binding) return null;
   const explicit = names.find(
@@ -212,6 +221,14 @@ export default {
             access.owner,
           ).list();
           return reply({
+            companies: (await poppyTargets(env, access.owner)).map(
+              ({ mention, label, domain, channel }) => ({
+                mention,
+                label,
+                domain,
+                channel,
+              }),
+            ),
             items: mentionTargets(catalog).map(
               ({ id, kind, provider, label, mention }) => ({
                 mention,

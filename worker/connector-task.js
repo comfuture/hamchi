@@ -24,7 +24,12 @@ export function mentionTargets(catalog) {
   });
 }
 const error = (text) => ({ reply: { mode: "answer", text } });
-export async function resolveConnector(vault, body, skillNames = []) {
+export async function resolveConnector(
+  vault,
+  body,
+  skillNames = [],
+  companies = [],
+) {
   const last = body.messages?.at(-1);
   if (
     body.observation ||
@@ -36,6 +41,22 @@ export async function resolveConnector(vault, body, skillNames = []) {
   const request = last.content.trim();
   if (!/(?:^|\s)@/.test(request) || /^\/skills(?:\s|$)/.test(request))
     return {};
+  const mentions = [...request.matchAll(/(?:^|\s)@(\S+)/gu)];
+  const company = mentions.find((m) => /^poppy:/i.test(m[1]));
+  if (company) {
+    if (mentions.length !== 1 || request.startsWith("/"))
+      return error("기업 작업에는 커넥터 하나만 지정해 주세요.");
+    const binding = companies.find(
+      (row) => row.mention === company[1].toLowerCase(),
+    );
+    if (!binding)
+      return error(
+        "사용할 수 없는 기업 채널이에요. @ 추천에서 다시 선택해 주세요.",
+      );
+    if (request.length > 2800)
+      return error("커넥터 작업 요청은 2,800자 이내로 작성해 주세요.");
+    return { binding };
+  }
   const rows = mentionTargets(await vault.catalog());
   const matches = new Map();
   for (const m of request.matchAll(/(?:^|\s)@(?=\S)/gu)) {
@@ -138,6 +159,14 @@ export async function planConnector(env, entries) {
     b = first.binding;
   const results = history.filter((e) => e.kind === "result");
   const last = results.at(-1);
+  if (b.kind === "poppy")
+    return last
+      ? finish(last.output)
+      : {
+          tool: "poppy",
+          summary: "기업에 요청한 업무 확인",
+          input: b.domain,
+        };
   if (!last && b.kind === "login")
     return {
       tool: "login",

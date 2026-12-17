@@ -204,10 +204,12 @@ export function poppyTransport(env, vault, job, descriptor, publicFetch) {
         headers.set("Poppy-Session", proof);
         headers.set("Poppy-Version", company.client_version);
       }
+      await options.beforeSend?.({ sid, sub });
       let response;
       try {
         response = await publicFetch(url.href, {
           method,
+          ...(kind === "tasks" && { cache: "no-store" }),
           body,
           headers,
           signal,
