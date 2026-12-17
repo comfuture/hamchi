@@ -10,6 +10,14 @@ class _Api extends Fake implements Api {
     expect(path, '/connections');
     calls.add(data);
     return {
+      'companies': [
+        {
+          'mention': 'poppy:shop.example:mcp',
+          'label': '테스트상점',
+          'domain': 'shop.example',
+          'channel': 'mcp',
+        },
+      ],
       'items': [
         {'provider': 'naver', 'kind': 'login', 'label': '네이버 · 아이디'},
       ],
@@ -61,6 +69,11 @@ void main() {
 
       await type('test@naver');
       expect(api.calls, isEmpty);
+      await type('@테스트');
+      expect(find.text('기업 조회'), findsOneWidget);
+      await t.tap(find.text('poppy:shop.example:mcp'));
+      await t.pumpAndSettle();
+      expect(text.text, '@poppy:shop.example:mcp ');
       await type('오늘 @');
       expect(find.text('네이버'), findsOneWidget);
       expect(find.text('travel-summary'), findsOneWidget);

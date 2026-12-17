@@ -3,7 +3,7 @@ import { discoverCompany } from "./poppy-discovery.js";
 
 // Hash the verified destinations, including path and query. Do not persist or
 // expose arbitrary Company URLs, scope descriptions or other remote content.
-function summarize(company) {
+export function summarize(company) {
   const {
     domain,
     name,

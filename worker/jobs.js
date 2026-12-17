@@ -1,3 +1,4 @@
+import { executePoppy } from "./poppy-jobs.js";
 import {
   approveStep,
   executeConnector,
@@ -195,7 +196,9 @@ export class AgentJob extends WorkflowEntrypoint {
                 (action?.approval ? "approval" : action?.tool) !== plannedTool
               )
                 throw Error("stale action");
-              const connected = ["login", "api", "mcp"].includes(action.tool);
+              const connected = ["login", "api", "mcp", "poppy"].includes(
+                action.tool,
+              );
               let result;
               try {
                 if (connected) {
@@ -205,13 +208,16 @@ export class AgentJob extends WorkflowEntrypoint {
                     !(await vault().consumeApproval(id, n))
                   )
                     throw Error("stale approval");
-                  result = await executeConnector(
-                    this.env,
-                    vault(),
-                    first,
-                    action,
-                    approved,
-                  );
+                  result =
+                    action.tool === "poppy"
+                      ? await executePoppy(this.env, vault(), owner, id, first)
+                      : await executeConnector(
+                          this.env,
+                          vault(),
+                          first,
+                          action,
+                          approved,
+                        );
                 } else result = await execute(this.env, owner, action);
               } catch {
                 result = connected
