@@ -44,6 +44,49 @@ class _JobApi implements Api {
 }
 
 void main() {
+  for (final unscoped in [true, false]) {
+    testWidgets(
+      'confirm the reviewed website read separately (unscoped $unscoped)',
+      (t) async {
+        t.view.physicalSize = const Size(390, 844);
+        t.view.devicePixelRatio = 1;
+        addTearDown(t.view.resetPhysicalSize);
+        addTearDown(t.view.resetDevicePixelRatio);
+        final api = _PausedApi({
+          'browser': true,
+          'unscoped': unscoped,
+          'scopes': ['poppy:browser-sign-in', 'orders:read'],
+          'confirmation': 'once',
+        });
+        await t.pumpWidget(MaterialApp(home: JobDetails(api, 'paused')));
+        await t.pumpAndSettle();
+        expect(find.text('shop.example'), findsOneWidget);
+        expect(find.text('poppy:browser-sign-in'), findsOneWidget);
+        expect(find.text('orders:read'), findsOneWidget);
+        expect(
+          find.textContaining('계정 전체 권한'),
+          unscoped ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.textContaining('별도 브라우저에서 미리 검토한 페이지만 읽어요'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('저장된 로그인 정보나 직접 연 탭'), findsOneWidget);
+        expect(api.calls, [_getPaused]);
+        final button = find.text('연결된 계정으로 계속');
+        await t.ensureVisible(button);
+        await t.tap(button);
+        await t.pumpAndSettle();
+        expect(api.calls, [
+          _getPaused,
+          {'op': 'poppy-resume', 'id': 'paused', 'confirmation': 'once'},
+          {'op': 'get', 'id': 'next'},
+        ]);
+        expect(find.text('다음 작업 결과'), findsOneWidget);
+      },
+    );
+  }
+
   testWidgets(
     'account review reloads a paused conversation without resuming it',
     (t) async {

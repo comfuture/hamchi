@@ -17,6 +17,12 @@ class _Api extends Fake implements Api {
           'domain': 'shop.example',
           'channel': 'mcp',
         },
+        {
+          'mention': 'poppy:shop.example:web',
+          'label': '테스트상점',
+          'domain': 'shop.example',
+          'channel': 'web',
+        },
       ],
       'items': [
         {'provider': 'naver', 'kind': 'login', 'label': '네이버 · 아이디'},
@@ -74,6 +80,10 @@ void main() {
       await t.tap(find.text('poppy:shop.example:mcp'));
       await t.pumpAndSettle();
       expect(text.text, '@poppy:shop.example:mcp ');
+      await type('@테스트');
+      await t.tap(find.text('기업 웹 조회'));
+      await t.pumpAndSettle();
+      expect(text.text, '@poppy:shop.example:web ');
       await type('오늘 @');
       expect(find.text('네이버'), findsOneWidget);
       expect(find.text('travel-summary'), findsOneWidget);

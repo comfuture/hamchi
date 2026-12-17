@@ -106,7 +106,11 @@ class _SuggestionsState extends State<MentionSuggestions> {
         entries.add((
           name: mention,
           key: "$mention ${row['label']} ${row['domain']}".toLowerCase(),
-          description: row['channel'] == 'conversation' ? '기업 대화' : '기업 조회',
+          description: switch (row['channel']) {
+            'conversation' => '기업 대화',
+            'web' => '기업 웹 조회',
+            _ => '기업 조회',
+          },
           skill: false,
           setup: null,
         ));

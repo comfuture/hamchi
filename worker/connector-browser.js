@@ -12,6 +12,10 @@ const challenge =
 const blocked =
   /(logout|sign[-_ ]?out|delete|revoke|remove|unsubscribe|callback|checkout|payment|purchase|비밀번호|탈퇴|삭제|로그아웃|결제|인증|취소|해지|주문하기|구매하기)/i;
 
+export function readablePath(url) {
+  return !blocked.test(decodeURIComponent(url.pathname + url.search));
+}
+
 export function permitRequest(request, origin, phase) {
   try {
     const url = secure(request.url());
@@ -20,11 +24,7 @@ export function permitRequest(request, origin, phase) {
     if (request.isNavigationRequest() && !same) return false;
     if (method === "POST") return same && phase === "sign-in";
     if (method !== "GET") return false;
-    if (same)
-      return (
-        phase !== "read" ||
-        !blocked.test(decodeURIComponent(url.pathname + url.search))
-      );
+    if (same) return phase !== "read" || readablePath(url);
     // Static resources may be on a CDN before the first credential is filled.
     return (
       phase === "open" &&
