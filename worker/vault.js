@@ -289,6 +289,34 @@ export class Vault extends DurableObject {
       return { sub: user.sub, sid: session.sid };
     });
   }
+  // An encrypted, owner-local cursor lives independently of job answers.
+  // Check and advance the revision atomically before dispatching each turn.
+  async conversation(root) {
+    const name = "poppy:conversation:" + root;
+    const row = await this.ctx.storage.get(name);
+    if (!row) return null;
+    const plain = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: row.iv, additionalData: utf.encode(name) },
+      await this.key(),
+      row.cipher,
+    );
+    return JSON.parse(new TextDecoder().decode(plain));
+  }
+  async saveConversation(root, state) {
+    const name = "poppy:conversation:" + root;
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const cipher = await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv, additionalData: utf.encode(name) },
+      await this.key(),
+      utf.encode(JSON.stringify(state)),
+    );
+    return this.ctx.storage.transaction(async (tx) => {
+      const prior = await tx.get(name);
+      if ((prior?.revision ?? 0) + 1 !== state.revision) return false;
+      await tx.put(name, { iv, cipher, revision: state.revision });
+      return true;
+    });
+  }
   async setMessagingId(fid) {
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const version = crypto.randomUUID();
