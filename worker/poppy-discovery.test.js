@@ -373,3 +373,20 @@ test("bound decoded response bytes and reject malformed documents", async () => 
     /document too large/,
   );
 });
+
+test("optional language hints are bounded, validated and scoped to the conversation service", async () => {
+  const result = await discover({
+    ...company,
+    agent: {
+      languages: ["en-US"],
+      protocols: [
+        agent,
+        { ...agent, supported_languages: ["JA-jp", 5, "buy now", "fr"] },
+      ],
+    },
+  });
+  assert.deepEqual(
+    result.conversations.map((c) => c.languages),
+    [["en-us"], ["ja-jp", "fr"]],
+  );
+});

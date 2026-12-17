@@ -49,7 +49,7 @@ export function company(lookup, identifier = host) {
     apis: [{ type: "mcp", url: host + "/mcp", description: "Catalog" }],
     agent: {
       protocols: [
-        { type: "poppy", endpoint: host + "/ask", description: "Help" },
+        { type: "poppy", endpoint: host + "/ask", description: "고객 지원" },
       ],
     },
     tasks: { endpoint: host + "/tasks" },

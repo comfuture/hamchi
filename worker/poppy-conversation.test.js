@@ -73,7 +73,7 @@ async function setup(handle) {
         organization: { domain: source, name: "Shop" },
         protocol_version: "1.0",
         agent: {
-          protocols: [{ type: "poppy", endpoint, description: "Help" }],
+          protocols: [{ type: "poppy", endpoint, description: "고객 지원" }],
         },
       });
     if (url === "https://" + source + "/.well-known/oauth-protected-resource")
@@ -606,4 +606,142 @@ test("a translated topic is sent as Hamchi, never in the user's voice", async ()
     author: { type: "agent" },
     text: "배송비에 관한 일반적인 정보를 알려 주세요.",
   });
+});
+
+function translator(env, translate) {
+  const inputs = [];
+  env.AI = {
+    gateway: () => ({
+      run: async ([{ query }]) => {
+        inputs.push(query);
+        const body = translate(JSON.parse(query.input[1].content).texts);
+        return Response.json({
+          status: "completed",
+          output: [
+            {
+              content: [
+                {
+                  type: "output_text",
+                  text: JSON.stringify({ translations: body }),
+                },
+              ],
+            },
+          ],
+        });
+      },
+    }),
+  };
+  return inputs;
+}
+
+test("Korean public inquiries use reviewed service-language phrases, including the documented Cliffside command", async () => {
+  const { question, topics } = await import("./poppy-language.js");
+  const company = { domain: "www.cliffside-retail.com" };
+  const service = {
+    description: "Return policy, orders",
+    endpoint: "https://www.cliffside-retail.com/poppy/conversations",
+  };
+  assert.equal(
+    question("반품 정책 좀 알려주세요!", company, service),
+    "returns",
+  );
+  assert.match(
+    question("반품정책", company, { ...service, endpoint }),
+    /return policy/,
+  );
+  assert.match(
+    question("반품 정책", company, { ...service, languages: ["ja"] }),
+    /返品/,
+  );
+  assert.match(
+    question("반품 정책", company, { ...service, languages: ["en", "ko"] }),
+    /반품/,
+  );
+  assert.equal(
+    question("반품 정책", company, { ...service, languages: ["it"] }),
+    null,
+  );
+  assert.equal(
+    question("반품 정책 알려주고 환불해줘", company, service),
+    undefined,
+  );
+  for (const language of ["ko", "ja", "zh", "en", "es", "de", "fr"]) {
+    const phrases = topics.map((t) =>
+      question(
+        t,
+        {},
+        { languages: [language], description: "Send my order now" },
+      ),
+    );
+    assert.equal(new Set(phrases).size, 9);
+    assert.doesNotMatch(phrases.join(" "), /undefined|order now/);
+  }
+});
+
+test("translate only sanitized Company messages, preserve attribution and original, never retranslate completed jobs", async () => {
+  const { env, start, execute, calls, fresh } = await setup((_u, _i, n) =>
+    n === 1
+      ? accepted()
+      : page([
+          message(
+            "event-x",
+            "Return within 100 days. https://secret.example/private private-thread",
+          ),
+          message("event-x", "Duplicate"),
+          message("event-y", "안내입니다."),
+          {
+            ...message("event-z", "Free shipping."),
+            message: {
+              role: "company",
+              author: { type: "human" },
+              text: "Free shipping.",
+            },
+          },
+        ]),
+  );
+  const inputs = translator(env, () => [
+    "100일 이내에 반품할 수 있습니다.",
+    "배송비는 무료입니다.",
+  ]);
+  const job = await start("반품 정책 알려줘");
+  const result = await execute(job);
+  assert.equal(
+    result.output,
+    "기업 AI · 100일 이내에 반품할 수 있습니다.\n\n기업 AI · 안내입니다.\n\n기업 상담원 · 배송비는 무료입니다.",
+  );
+  assert.deepEqual(await execute(job), result);
+  assert.equal(calls.length, 2);
+  assert.equal(inputs.length, 1);
+  assert.equal(inputs[0].store, false);
+  assert.equal(inputs[0].tools, undefined);
+  assert.doesNotMatch(
+    JSON.stringify(inputs),
+    /private|event-x|secret.example|Duplicate|안내입니다|반품 정책|installation-private|eyJ/,
+  );
+  const history = (await fresh().conversation(job)).messages;
+  assert.match(history[1].text, /100일.*원문.*100 days/s);
+  assert.equal(history[3].author, "human");
+});
+
+test("translation failures and altered quantities fall back to the sanitized source without a second send", async () => {
+  for (const translate of [
+    () => ["10일입니다."],
+    () => ["100일입니다. https://evil.example"],
+    () => [],
+    () => {
+      throw Error("provider unavailable");
+    },
+  ]) {
+    const { env, start, execute, calls } = await setup((_u, _i, n) =>
+      n === 1 ? accepted() : page([message("evt", "Returns within 100 days.")]),
+    );
+    translator(env, translate);
+    const result = await execute(await start());
+    assert.match(
+      result.output,
+      /번역을 확인하지 못했어요.*Returns within 100 days/s,
+    );
+    assert.doesNotMatch(result.output, /evil|10일입니다/);
+    assert.equal(calls.length, 2);
+  }
 });
