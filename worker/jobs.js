@@ -1,3 +1,4 @@
+import { conversationActions } from "./poppy-conversation.js";
 import { executePoppy } from "./poppy-jobs.js";
 import {
   approveStep,
@@ -70,10 +71,43 @@ export async function jobRequest(env, access, body) {
       await instance.terminate().catch(() => {});
     }
   } else if (body.op === "status") return vault.taskStatus(id);
-  else if (body.op !== "get") return null;
+  else if (body.op !== "get" && body.op !== "conversation") return null;
   const data = await vault.task(id);
+  const binding = data.entries[0]?.binding;
+  const conversation =
+    data.status === "complete" || data.status === "failed"
+      ? await conversationActions(vault, access.owner, id, binding)
+      : null;
+  if (body.op === "conversation") {
+    if (!conversation) return null;
+    const { mode, topic } = body;
+    const open = conversation.topics.length > 0;
+    if (!(
+      (mode === "ask" && conversation.topics.includes(topic)) ||
+      (mode === "close" && open) ||
+      (mode === "refresh" && !open)
+    ))
+      return null;
+    const message =
+      mode === "ask"
+        ? topic
+        : mode === "refresh"
+          ? "기업 답변 확인"
+          : "기업 대화 종료";
+    return startJob(
+      env,
+      access,
+      { messages: [{ role: "user", content: message }] },
+      null,
+      {
+        ...binding,
+        turn: { root: binding.turn?.root ?? id, parent: id, mode },
+      },
+    );
+  }
   return {
     ...data,
+    ...(conversation && { conversation }),
     entries: data.entries.map(visibleEntry),
   };
 }

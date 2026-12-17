@@ -8,6 +8,7 @@ const toolLabels = {
   'login': '사이트 로그인',
   'api': 'API',
   'mcp': 'MCP',
+  'poppy': '기업 연결',
   'browser': '브라우저',
   'shell': '셸',
   'search': '검색',
@@ -264,6 +265,118 @@ class _JobDetailsState extends State<JobDetails> {
   bool sending = false;
   int? responded;
 
+  Future<void> continueConversation(String mode, [String? topic]) async {
+    if (sending) return;
+    setState(() => sending = true);
+    try {
+      final next = await widget.api.post('/tasks', {
+        'op': 'conversation',
+        'id': widget.id,
+        'mode': mode,
+        'topic': ?topic,
+      });
+      if (!mounted) return;
+      final id = next['job'] as String;
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute<void>(
+          builder: (_) => JobDetails(widget.api, id, onLink: widget.onLink),
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => sending = false);
+      toast(context, '대화 상태가 바뀌었어요. 작업 기록을 다시 확인해 주세요.');
+      await load();
+    }
+  }
+
+  Widget conversation(Json info) {
+    final topics = (info['topics'] as List).cast<String>();
+    return Padding(
+      padding: const EdgeInsets.only(top: 20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(info['domain'], style: const TextStyle(color: muted)),
+          const SizedBox(height: 8),
+          if (sending)
+            const LinearProgressIndicator()
+          else if (topics.isEmpty)
+            FilledButton(
+              onPressed: () => continueConversation('refresh'),
+              child: const Text('기업 답변 다시 확인'),
+            )
+          else
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton(
+                    onPressed: () async {
+                      final topic = await showModalBottomSheet<String>(
+                        context: context,
+                        isScrollControlled: true,
+                        useSafeArea: true,
+                        builder: (context) => SafeArea(
+                          child: ListView(
+                            shrinkWrap: true,
+                            children: [
+                              const ListTile(
+                                title: Text(
+                                  '기업에 이어서 물어볼 내용을 선택하세요.',
+                                  style: bold,
+                                ),
+                              ),
+                              for (final item in topics)
+                                ListTile(
+                                  title: Text(item),
+                                  onTap: () => Navigator.pop(context, item),
+                                ),
+                            ],
+                          ),
+                        ),
+                      );
+                      if (mounted && topic != null) {
+                        await continueConversation('ask', topic);
+                      }
+                    },
+                    child: const Text('이어서 묻기'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton(
+                  onPressed: () async {
+                    final close = await showDialog<bool>(
+                      context: context,
+                      builder: (context) => AlertDialog(
+                        title: const Text('기업과의 대화를 종료할까요?'),
+                        content: const Text(
+                          '종료하면 이 대화에 이어서 물어볼 수 없어요. 작업 기록은 남아요.',
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(context, false),
+                            child: const Text('취소'),
+                          ),
+                          FilledButton(
+                            onPressed: () => Navigator.pop(context, true),
+                            child: const Text('종료'),
+                          ),
+                        ],
+                      ),
+                    );
+                    if (mounted && close == true) {
+                      await continueConversation('close');
+                    }
+                  },
+                  child: const Text('대화 종료'),
+                ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+
   Future<void> decide(int seq, bool allow) async {
     if (sending || responded == seq || data?['seq'] != seq) return;
     timer?.cancel();
@@ -447,6 +560,8 @@ class _JobDetailsState extends State<JobDetails> {
                   message(context, e['message'], false, onLink: widget.onLink),
                 ],
               ],
+              if (data?['conversation'] case final Json info)
+                conversation(info),
               if (active)
                 const Padding(
                   padding: EdgeInsets.only(top: 20),
@@ -504,7 +619,7 @@ class JobStep extends StatelessWidget {
             collapsedShape: const Border(),
             enabled: !waiting,
             leading: Icon(
-              ['login', 'api', 'mcp'].contains(event['tool'])
+              ['login', 'api', 'mcp', 'poppy'].contains(event['tool'])
                   ? Icons.link
                   : event['tool'] == 'shell'
                   ? Icons.terminal

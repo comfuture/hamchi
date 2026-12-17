@@ -172,7 +172,13 @@ export async function executePoppy(
         /\beyJ[\w-]+\.[\w-]+\.[\w-]+/g,
         "[보호됨]",
       );
-    const request = first.message.replace(/(?:^|\s)@poppy:\S+/iu, " ").trim();
+    let request = first.message.replace(/(?:^|\s)@poppy:\S+/iu, " ").trim();
+    if (b.channel === "conversation" && b.turn?.mode === "refresh") {
+      const saved = await vault.conversation(b.turn.root);
+      if (!saved || saved.owner !== owner || saved.connector !== b.id)
+        return stop(unavailable);
+      request = saved.request;
+    }
     if (!request || redact(request) !== request)
       return stop("인증 정보 없이 요청할 업무를 입력해 주세요.");
     let checkedSession;
@@ -213,6 +219,16 @@ export async function executePoppy(
       company,
       request,
       redact,
+      ...(b.channel === "conversation" && {
+        thread: {
+          job,
+          owner,
+          binding: b,
+          read: () => vault.conversation(b.turn?.root ?? job),
+          save: (state) => vault.saveConversation(b.turn?.root ?? job, state),
+          hide: (value) => secrets.add(value),
+        },
+      }),
       send: (target, { method, body, headers, signal } = {}) =>
         send(b.channel, target, {
           method,
