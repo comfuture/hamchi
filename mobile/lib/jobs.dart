@@ -4,11 +4,19 @@ import 'package:flutter/material.dart';
 import 'api.dart';
 import 'style.dart';
 
-const toolLabels = {'browser': '브라우저', 'shell': '셸', 'search': '검색'};
+const toolLabels = {
+  'login': '사이트 로그인',
+  'api': 'API',
+  'mcp': 'MCP',
+  'browser': '브라우저',
+  'shell': '셸',
+  'search': '검색',
+};
 String jobStatus(Json data) => switch (data['status']) {
   'complete' => '작업 완료',
   'failed' => '작업 실패',
   'cancelled' => '작업 중단',
+  'running' when data['approval'] == true => '실행 확인 필요',
   'running' =>
     data['kind'] == 'tool'
         ? '${toolLabels[data['tool']] ?? '도구'} 사용 중'
@@ -253,6 +261,91 @@ class _JobDetailsState extends State<JobDetails> {
   Json? data;
   bool error = false;
   int generation = 0;
+  bool sending = false;
+  int? responded;
+
+  Future<void> decide(int seq, bool allow) async {
+    if (sending || responded == seq || data?['seq'] != seq) return;
+    timer?.cancel();
+    generation++;
+    setState(() => sending = true);
+    try {
+      await widget.api.post('/tasks', {
+        'id': widget.id,
+        'op': 'approval',
+        'seq': seq,
+        'allow': allow,
+      });
+      if (!mounted) return;
+      responded = seq;
+    } catch (_) {
+      if (!mounted) return;
+      toast(context, '응답을 확인하지 못했어요. 최신 작업 상태를 확인해 주세요.');
+    }
+    setState(() => sending = false);
+    await load();
+  }
+
+  Widget confirmation(Json event, int seq) => Container(
+    decoration: pill(surface, 20),
+    padding: const EdgeInsets.all(16),
+    margin: const EdgeInsets.symmetric(vertical: 12),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Row(
+          children: [
+            Icon(Icons.shield_outlined, color: lilac, size: 20),
+            SizedBox(width: 8),
+            Text('커넥터 실행 확인', style: bold),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Text(event['summary'], style: bold),
+        const SizedBox(height: 8),
+        const Text(
+          '연결된 계정으로 아래 요청을 보내요. 변경이나 전송이 일어날 수 있으니 대상과 내용을 확인해 주세요.',
+          style: TextStyle(color: muted, height: 1.5),
+        ),
+        const SizedBox(height: 12),
+        Container(
+          decoration: pill(bg, 12),
+          padding: const EdgeInsets.all(12),
+          child: SelectableText(
+            event['input'],
+            style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
+          ),
+        ),
+        const SizedBox(height: 14),
+        if (sending || responded == seq)
+          const LinearProgressIndicator()
+        else ...[
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () => decide(seq, false),
+                  child: const Text('거절'),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: FilledButton(
+                  onPressed: () => decide(seq, true),
+                  child: const Text('한 번 실행'),
+                ),
+              ),
+            ],
+          ),
+          const Text(
+            '15분 안에 승인하지 않으면 실행하지 않아요.',
+            style: TextStyle(fontSize: 12, color: muted),
+          ),
+        ],
+      ],
+    ),
+  );
+
   @override
   void initState() {
     super.initState();
@@ -322,9 +415,17 @@ class _JobDetailsState extends State<JobDetails> {
                     style: const TextStyle(color: muted, fontSize: 13),
                   ),
                 ),
+              if (active &&
+                  data?['approval'] == true &&
+                  entries.isNotEmpty &&
+                  entries.last['approval'] == true)
+                confirmation(entries.last, data!['seq']),
               for (final (i, e) in entries.indexed) ...[
                 if (e['kind'] == 'user') message(context, e['message'], true),
-                if (e['kind'] == 'tool')
+                if (e['kind'] == 'tool' &&
+                    !(active &&
+                        data?['approval'] == true &&
+                        i == entries.length - 1))
                   JobStep(
                     e,
                     i + 1 < entries.length && entries[i + 1]['kind'] == 'result'
@@ -403,7 +504,9 @@ class JobStep extends StatelessWidget {
             collapsedShape: const Border(),
             enabled: !waiting,
             leading: Icon(
-              event['tool'] == 'shell'
+              ['login', 'api', 'mcp'].contains(event['tool'])
+                  ? Icons.link
+                  : event['tool'] == 'shell'
                   ? Icons.terminal
                   : event['tool'] == 'browser'
                   ? CupertinoIcons.globe

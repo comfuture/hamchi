@@ -103,7 +103,7 @@ class _SuggestionsState extends State<MentionSuggestions> {
       }
       for (final row in result['items']) {
         final p = providers[row['provider']];
-        final name = (p?['label'] ?? row['label']) as String;
+        final name = (row['mention'] ?? p?['label'] ?? row['label']) as String;
         if (p != null) connected.add(p['id']);
         entries.add((
           name: name,

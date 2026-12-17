@@ -842,7 +842,17 @@ class ChatState extends State<Chat> {
                             ListenableBuilder(
                               listenable: jobs,
                               builder: (_, _) =>
-                                  jobs.items[m['job']]?['status'] == 'running'
+                                  jobs.items[m['job']]?['approval'] == true
+                                  ? TextButton.icon(
+                                      onPressed: () =>
+                                          jobs.open(context, m['job']),
+                                      icon: const Icon(
+                                        Icons.verified_user_outlined,
+                                        size: 18,
+                                      ),
+                                      label: const Text('커넥터 요청 확인하기'),
+                                    )
+                                  : jobs.items[m['job']]?['status'] == 'running'
                                   ? const Padding(
                                       padding: EdgeInsets.fromLTRB(
                                         12,
