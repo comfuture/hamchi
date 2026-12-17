@@ -16,6 +16,40 @@ String grantLabel(Json? state) {
   return hasGrant(state) ? '계정 연결됨' : '로그인 안 함';
 }
 
+const browserSignInScope = 'poppy:browser-sign-in';
+
+class BrowserSignInNotice extends StatelessWidget {
+  const BrowserSignInNotice({required this.unscoped, super.key});
+  final bool unscoped;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 8),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          unscoped ? '웹사이트 로그인 · 계정 전체 권한' : '웹사이트 로그인 · 승인한 범위만',
+          style: bold.copyWith(color: unscoped ? Colors.orangeAccent : lilac),
+        ),
+        const SizedBox(height: 4),
+        if (unscoped)
+          const Text(
+            '이 사이트에서 계정으로 할 수 있는 모든 작업을 허용해요. 개인정보 조회와 되돌릴 수 없는 변경도 포함돼요.',
+            style: TextStyle(color: Colors.orangeAccent, height: 1.45),
+          )
+        else
+          const Text('이 사이트에서도 함께 승인한 권한만 적용돼요.'),
+        const SizedBox(height: 6),
+        const Text(
+          '햄치는 별도 브라우저에서 미리 검토한 페이지만 읽어요. 저장된 로그인 정보나 직접 연 탭은 사용하지 않아요.',
+          style: TextStyle(height: 1.45),
+        ),
+      ],
+    ),
+  );
+}
+
 class PoppyAuth extends StatefulWidget {
   const PoppyAuth(this.api, this.company, {super.key, this.openBrowser});
   final Api api;
@@ -156,23 +190,27 @@ class _PoppyAuthState extends State<PoppyAuth> {
       controlAffinity: ListTileControlAffinity.leading,
       contentPadding: EdgeInsets.zero,
       title: Text(name, style: bold),
-      subtitle: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if ((scope['description'] ?? '').isNotEmpty)
-            Text(scope['description']),
-          Text(
-            [
-              change,
-              if (scope['personal_data'] != false) '개인정보 접근 가능',
-            ].join(' · '),
-            style: TextStyle(
-              color: scope['changes'] == 'none' ? lilac : Colors.orangeAccent,
-              height: 1.5,
+      subtitle: name == browserSignInScope
+          ? BrowserSignInNotice(unscoped: scope['unscoped'] != false)
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if ((scope['description'] ?? '').isNotEmpty)
+                  Text(scope['description']),
+                Text(
+                  [
+                    change,
+                    if (scope['personal_data'] != false) '개인정보 접근 가능',
+                  ].join(' · '),
+                  style: TextStyle(
+                    color: scope['changes'] == 'none'
+                        ? lilac
+                        : Colors.orangeAccent,
+                    height: 1.5,
+                  ),
+                ),
+              ],
             ),
-          ),
-        ],
-      ),
       value: selected.contains(name),
       onChanged: busy
           ? null

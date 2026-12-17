@@ -330,6 +330,9 @@ class _JobDetailsState extends State<JobDetails> {
             const Text('필요한 권한', style: TextStyle(color: muted)),
             for (final scope in scopes) Text(scope),
           ],
+          if (!blocked &&
+              (info['browser'] == true || scopes.contains(browserSignInScope)))
+            BrowserSignInNotice(unscoped: info['unscoped'] != false),
           if (!blocked && (ready || company is Json)) ...[
             const SizedBox(height: 12),
             if (sending)

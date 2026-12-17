@@ -85,6 +85,59 @@ Future<void> _page(WidgetTester t, _Api api, {Json? grant}) async {
 }
 
 void main() {
+  for (final unscoped in [true, false]) {
+    testWidgets('explain browser access before sign-in (unscoped $unscoped)', (
+      t,
+    ) async {
+      t.view.physicalSize = const Size(390, 844);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      const scope = 'poppy:browser-sign-in';
+      final api = _Api()
+        ..replies.addAll([
+          {
+            ...options,
+            'scopes': <Json>[
+              {
+                'name': scope,
+                'description': '조회만 가능',
+                'changes': 'none',
+                'personal_data': false,
+                'unscoped': unscoped,
+              },
+            ],
+          },
+          {...pending, 'url': 'https://auth.example/authorize'},
+        ]);
+      await _page(t, api);
+      await tap(t, '권한 선택');
+      expect(find.text('조회만 가능'), findsNothing);
+      expect(
+        find.textContaining(unscoped ? '계정 전체 권한' : '승인한 범위만'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('되돌릴 수 없는 변경'),
+        unscoped ? findsOneWidget : findsNothing,
+      );
+      expect(find.textContaining('저장된 로그인 정보나 직접 연 탭'), findsOneWidget);
+      expect(
+        t.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value,
+        isFalse,
+      );
+      await tap(t, scope);
+      expect(api.launches, isEmpty);
+      await tap(t, '브라우저에서 로그인');
+      expect(api.launches, hasLength(1));
+      expect(api.calls.last, {
+        'op': 'poppy-auth-start',
+        'id': company['id'],
+        'scopes': [scope],
+      });
+    });
+  }
+
   testWidgets(
     'retry only retired credentials when a new grant remains active',
     (t) async {
