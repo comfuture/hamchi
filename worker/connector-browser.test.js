@@ -18,13 +18,14 @@ test(
       secret = "demo-private-password";
     const item = {
       origin,
-      value: { username, secret, endpoint: origin + "/login" },
+      value: { username, secret, endpoint: origin + "/" },
     };
     try {
       const state = { phase: "open" },
         page = await browser.newPage();
       let submits = 0,
         reads = 0,
+        script = false,
         foreign = false,
         otp = false;
       await page.setRequestInterception(true);
@@ -37,6 +38,14 @@ test(
             body,
             headers,
           });
+        if (r.url() === origin + "/")
+          return send(
+            '<a href="https://other.example/login">로그인</a><a href="/login">로그인</a>',
+          );
+        if (script && r.url() === origin + "/login")
+          return send(
+            `<main><input name=username><input type=password name=password><button type=button onclick="const f=document.createElement('form');f.action='/auth';f.method='post';document.body.appendChild(f);f.append(...document.querySelectorAll('input'));f.submit()">로그인</button></main>`,
+          );
         if (r.url() === origin + "/login")
           return send(
             '<form method=post action="' +
@@ -86,6 +95,12 @@ test(
       foreign = true;
       assert((await run()).failed);
       assert.equal(submits, 2);
+      script = true;
+      foreign = false;
+      otp = false;
+      item.value.provider = "korail";
+      assert.match((await run()).output, /주문 3건/);
+      assert.equal(submits, 3);
     } finally {
       await browser.close();
     }

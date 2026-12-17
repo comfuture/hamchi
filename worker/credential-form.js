@@ -1,6 +1,11 @@
 // Runs exclusively in Chromium's isolated world. No page labels, field values,
 // selectors or paths are returned to Flutter. Bind consent to the actual nodes.
-export function inspectCredentialForm(command, expected, values) {
+export function inspectCredentialForm(
+  command,
+  expected,
+  values,
+  allowScriptLogin = false,
+) {
   const previous = globalThis.hamchiForm;
   const fields = [...document.querySelectorAll("input,textarea")].filter(
     (el) =>
@@ -79,6 +84,31 @@ export function inspectCredentialForm(command, expected, values) {
         (el) => el.type === "submit" && !el.matches(":disabled"),
       )
     : [];
+  // Only an isolated connector job may use a JavaScript login button.
+  // Interactive pages keep their original explicit form consent rules.
+  if (
+    allowScriptLogin &&
+    !form &&
+    user &&
+    candidates.length === 1 &&
+    !document.querySelector('input[autocomplete="one-time-code"]')
+  ) {
+    const container =
+      secret.closest("section,main,[role=dialog]") ?? document.body;
+    if (container.contains(user))
+      buttons.push(
+        ...[...container.querySelectorAll("button")].filter(
+          (el) =>
+            !el.form &&
+            !el.disabled &&
+            el.getBoundingClientRect().width > 0 &&
+            !el.matches("[formaction],[formmethod],[formtarget]") &&
+            /^(로그인|로그인하기|log\s*in|sign\s*in)$/i.test(
+              el.textContent.trim(),
+            ),
+        ),
+      );
+  }
   const button = buttons.length === 1 ? buttons[0] : null;
   const caption = (button?.textContent || button?.value || "").trim();
   const action = form
@@ -165,6 +195,19 @@ export function inspectCredentialForm(command, expected, values) {
   )
     return null;
   if (!submit) return "filled";
+  if (
+    allowScriptLogin &&
+    !form &&
+    button.isConnected &&
+    !button.form &&
+    !button.disabled &&
+    button.textContent.trim() === caption &&
+    location.origin === expected.origin
+  ) {
+    button.click();
+    return "submitted";
+  }
+  if (!form) return "filled";
   if (
     !form.isConnected ||
     form.method !== "post" ||

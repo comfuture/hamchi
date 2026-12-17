@@ -140,10 +140,31 @@ export async function authenticatedPages(page, item, state, request, choose) {
     await pause(500);
   };
   await visit(login.href);
+  // Some connectors save a home URL. Only follow an actual sign-in
+  // link on that origin, never a guessed URL or third-party SSO redirect.
+  const link = await page
+    .mainFrame()
+    .isolatedRealm()
+    .evaluate((expected) => {
+      if (
+        location.origin !== expected ||
+        document.querySelector("input[type=password]")
+      )
+        return null;
+      return [...document.links].find(
+        (a) =>
+          a.origin === expected &&
+          a.getBoundingClientRect().width > 0 &&
+          /^(회원\s*)?(로그인|sign\s*in|log\s*in)$/i.test(a.innerText.trim()) &&
+          /login|sign[-_]?in/i.test(a.pathname),
+      )?.href;
+    }, origin);
+  if (link && link !== page.url() && secure(link).origin === origin)
+    await visit(link);
   await selectMode(page, value.method);
   let form;
   for (let i = 0; i < 8 && !form; i++) {
-    form = await gate.evaluate("scan");
+    form = await gate.evaluate("scan", null, null, !!value.provider);
     if (!form) await pause(350);
   }
   if (
@@ -158,10 +179,15 @@ export async function authenticatedPages(page, item, state, request, choose) {
   const navigation = page
     .waitForNavigation({ waitUntil: "domcontentloaded", timeout: 7500 })
     .catch(() => null);
-  const outcome = await gate.evaluate("apply", form, {
-    username: value.username,
-    secret: value.secret,
-  });
+  const outcome = await gate.evaluate(
+    "apply",
+    form,
+    {
+      username: value.username,
+      secret: value.secret,
+    },
+    !!value.provider,
+  );
   if (outcome !== "submitted") return fail(challenge);
   const response = await navigation;
   if (response && !response.ok()) return fail(challenge);
