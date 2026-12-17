@@ -8,7 +8,7 @@ const seconds = () => Math.floor(Date.now() / 1000);
 const encoded = (data) =>
   Buffer.from(JSON.stringify(data)).toString("base64url");
 
-function clientId(env) {
+export function clientId(env) {
   const origin = new URL(env.POPPY_ORIGIN);
   if (origin.protocol !== "https:" || origin.origin !== env.POPPY_ORIGIN)
     throw Error("Invalid Poppy origin");
@@ -66,7 +66,8 @@ export async function poppyIdentity(request, env, url) {
             client_id,
             client_name: "Hamchi",
             jwks_uri: env.POPPY_ORIGIN + keysPath,
-            redirect_uris: [],
+            redirect_uris:
+              env.POPPY_DIRECT === "enabled" ? [callbackUri(env)] : [],
             token_endpoint_auth_method: "private_key_jwt",
           },
       { headers },
@@ -87,7 +88,7 @@ async function jwt(key, header, claims) {
   return input + "." + Buffer.from(signature).toString("base64url");
 }
 
-async function delegate(env, iss) {
+async function publishedSigner(env) {
   let signing;
   try {
     signing = JSON.parse(env.POPPY_SIGNING_JWK);
@@ -101,6 +102,56 @@ async function delegate(env, iss) {
   const issuer = await crypto.subtle.importKey("jwk", signing, ec, false, [
     "sign",
   ]);
+  return { issuer, kid };
+}
+
+export const callbackPath = "/poppy/callback";
+export const callbackUri = (env) => new URL(callbackPath, clientId(env)).href;
+
+export async function clientAssertion(env, aud) {
+  const iss = clientId(env);
+  const { issuer, kid } = await publishedSigner(env);
+  const iat = seconds();
+  return jwt(
+    issuer,
+    { alg: "ES256", kid, typ: "JWT" },
+    { iss, sub: iss, aud, iat, exp: iat + 180, jti: crypto.randomUUID() },
+  );
+}
+
+export async function newProofKey() {
+  const pair = await crypto.subtle.generateKey(ec, true, ["sign", "verify"]);
+  return crypto.subtle.exportKey("jwk", pair.privateKey);
+}
+
+export async function dpopProof(
+  privateJwk,
+  method,
+  target,
+  { nonce, token } = {},
+) {
+  const url = new URL(target);
+  const key = await crypto.subtle.importKey("jwk", privateJwk, ec, false, [
+    "sign",
+  ]);
+  return jwt(
+    key,
+    { typ: "dpop+jwt", jwk: publicPoint(privateJwk) },
+    {
+      htm: method,
+      htu: url.origin + url.pathname,
+      iat: seconds(),
+      jti: crypto.randomUUID(),
+      nonce,
+      ath: token
+        ? createHash("sha256").update(token).digest("base64url")
+        : undefined,
+    },
+  );
+}
+
+async function delegate(env, iss) {
+  const { issuer, kid } = await publishedSigner(env);
   const pair = await crypto.subtle.generateKey(ec, false, ["sign", "verify"]);
   const jwk = publicPoint(await crypto.subtle.exportKey("jwk", pair.publicKey));
   const iat = seconds();

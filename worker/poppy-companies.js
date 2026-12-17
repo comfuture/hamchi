@@ -71,10 +71,12 @@ export async function listCompanies(db, owner) {
   }));
 }
 
-export async function companyRequest(db, owner, body, publicFetch) {
+export async function companyRequest(db, owner, body, publicFetch, canReplace) {
   const { op, id } = body;
   if (op === "poppy-delete") {
     if (typeof id !== "string") return { status: "invalid" };
+    if (canReplace && !(await canReplace(id)))
+      return { status: "disconnect-required" };
     await db
       .prepare("DELETE FROM poppy_companies WHERE owner=? AND id=?")
       .bind(owner, id)
@@ -137,6 +139,8 @@ export async function companyRequest(db, owner, body, publicFetch) {
   }
 
   // Compare and swap so a late recheck cannot undo a deletion or replacement.
+  if (previous && canReplace && !(await canReplace(previous.id)))
+    return { status: "disconnect-required" };
   const values = [
     crypto.randomUUID(),
     fingerprint,

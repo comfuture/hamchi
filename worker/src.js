@@ -1,11 +1,11 @@
 import { poppyTargets } from "./poppy-jobs.js";
-import { companyRequest, listCompanies } from "./poppy-companies.js";
+import { callbackPath, poppyIdentity } from "./poppy-identity.js";
+import { handleCallback } from "./poppy-callback.js";
 import { resolveConnector, mentionTargets } from "./connector-task.js";
 import { SkillLibrary } from "./skills.js";
 import { routeSkill, selectSkill } from "./skill-chat.js";
 import { providers } from "./providers.js";
 import { streamChat } from "./chat-stream.js";
-import { poppyIdentity } from "./poppy-identity.js";
 import { enroll } from "./integrity.js";
 import { registerDevice } from "./fcm.js";
 import { connection, checkConnection, kinds } from "./connections.js";
@@ -72,6 +72,7 @@ export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
     const path = url.pathname;
+    if (path === callbackPath) return handleCallback(req, url, env);
     const identity = await poppyIdentity(req, env, url);
     if (identity) return identity;
     if (path === "/enroll") {
@@ -204,15 +205,24 @@ export default {
       }
       if (path === "/connections") {
         if (typeof body.op === "string" && body.op.startsWith("poppy-")) {
+          if (body.op.startsWith("poppy-auth-")) {
+            try {
+              return reply(await vault.poppyConnections(access.owner, body));
+            } catch {
+              return reply({
+                status: "unavailable",
+                granted: [],
+                pendingRevocation: false,
+              });
+            }
+          }
           // Only hosted Workers enforce public addresses after DNS resolution.
           if (
             body.op !== "poppy-delete" &&
             env.POPPY_PUBLIC_FETCH !== "enabled"
           )
             return reply({ status: "unavailable" });
-          return reply(
-            await companyRequest(env.REGISTRY, access.owner, body, fetch),
-          );
+          return reply(await vault.poppyConnections(access.owner, body));
         }
         if (body.op === "suggest") {
           const catalog = await vault.catalog();
@@ -264,7 +274,7 @@ export default {
         } else if (body.op !== "list") return reply({}, 400);
         return reply({
           items: await vault.catalog(),
-          companies: await listCompanies(env.REGISTRY, access.owner),
+          companies: await vault.poppyConnections(access.owner, { op: "list" }),
           providers,
           skills: (
             await new SkillLibrary(env.REGISTRY, access.owner).list()

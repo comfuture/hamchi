@@ -8,9 +8,9 @@
 | `POPPY_JWKS` | ES256 공개 키를 담은 JSON 문자열 `{"keys":[…]}`. Worker가 P-256 공개 좌표로 각 `kid`를 계산합니다. |
 | `POPPY_SIGNING_JWK` | 공개 목록에 대응하는 활성 P-256 개인 JWK 한 개를 JSON 문자열로 저장하는 Worker secret입니다. 기기 등록 키나 Vault 키와 분리합니다. |
 
-- `GET /poppy/agent.json` 주소 전체가 `client_id`입니다. `private_key_jwt`를 선언하며 현재 로그인 콜백 목록은 비어 있습니다.
+- `GET /poppy/agent.json` 주소 전체가 `client_id`입니다. `private_key_jwt`를 선언하며 [직접 로그인](poppy-direct.md)을 활성화하면 같은 원점의 콜백을 등록합니다.
 - `GET /poppy/jwks.json`은 같은 오리진에서 공개 키만 제공합니다. 요청 헤더에 따라 다른 호스트의 문서를 생성하지 않습니다.
-- 공개 서명 API는 없습니다. 작업별 세션 관리, 외부 요청 전송과 OAuth는 별도 작업입니다.
+- 공개 서명 API는 없습니다. [세션 전송](poppy-session.md)과 계정 인증은 서로 다른 키와 서명을 사용합니다.
 
 ## 로컬 확인
 

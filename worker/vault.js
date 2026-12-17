@@ -1,3 +1,4 @@
+import { PoppyGrants } from "./poppy-grants.js";
 import { createHmac } from "node:crypto";
 import { Registry, itemId } from "./registry.js";
 import { kinds } from "./connections.js";
@@ -233,6 +234,19 @@ export class Vault extends DurableObject {
       }),
     );
     return items;
+  }
+  get grants() {
+    return (this._grants ??= new PoppyGrants(this));
+  }
+  poppyConnections(owner, body) {
+    return this.grants.run(() =>
+      body.op === "list"
+        ? this.grants.list(owner)
+        : this.grants.manage(owner, body),
+    );
+  }
+  poppyReturn(owner, id, reply) {
+    return this.grants.run(() => this.grants.finish(owner, id, reply));
   }
   // Only the Worker calls this RPC. One active Session per job. A Company
   // subject and its cooldown survive across jobs in this installation.

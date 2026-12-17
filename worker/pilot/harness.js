@@ -22,7 +22,7 @@ function storage() {
   return store;
 }
 
-export function pilot() {
+export function pilot(identifier = "https://shop.example") {
   const devices = [device(), device()],
     stores = new Map();
   const owners = devices.map(() =>
@@ -39,7 +39,7 @@ export function pilot() {
     POPPY_PILOT: "enabled",
     POPPY_MCP_READS: JSON.stringify({
       "shop.example": {
-        identifier: "https://shop.example",
+        identifier,
         url: "https://shop.example/mcp",
         tools: [
           { name: "get_price", description: "사과 가격", parameters: {} },
@@ -86,7 +86,7 @@ export function pilot() {
   const shop = company((url) => {
     lookups.push(url);
     return get(env, url);
-  });
+  }, identifier);
   async function post(path, body, index = 0) {
     const request = devices[index].request(path, 0, JSON.stringify(body));
     const res = await worker.fetch(request, env);
