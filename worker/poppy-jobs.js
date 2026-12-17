@@ -1,3 +1,4 @@
+import { authorizer, messages } from "./poppy-access.js";
 import { clean } from "./connector-http.js";
 import { jsonResponse } from "./openai.js";
 import { discoverCompany, https } from "./poppy-discovery.js";
@@ -176,7 +177,10 @@ export async function executePoppy(
         "[보호됨]",
       );
     let request = first.message.replace(/(?:^|\s)@poppy:\S+/iu, " ").trim();
-    if (b.channel === "conversation" && b.turn?.mode === "refresh") {
+    if (
+      b.channel === "conversation" &&
+      ["refresh", "authorize"].includes(b.turn?.mode)
+    ) {
       const saved = await vault.conversation(b.turn.root);
       if (!saved || saved.owner !== owner || saved.connector !== b.id)
         return stop(unavailable);
@@ -184,6 +188,11 @@ export async function executePoppy(
     }
     if (!request || redact(request) !== request)
       return stop("인증 정보 없이 요청할 업무를 입력해 주세요.");
+    if (
+      b.authorized &&
+      (await vault.poppyAccount(owner, b.id))?.account !== b.authorized.account
+    )
+      return stop(messages.blocked);
     let checkedSession;
     const send = poppyTransport(env, vault, job, company, publicFetch);
     const guard = async ({ sid, sub }, checking = false) => {
@@ -215,13 +224,27 @@ export async function executePoppy(
         return stop(alternative(company, excluded[index], redact));
     }
     await current();
-    // An adapter receives only the fresh task and a signed-out sender for its
-    // selected channel. It cannot request arbitrary headers, access or approval.
+    const authorize = authorizer(
+      env,
+      vault,
+      owner,
+      b,
+      company,
+      publicFetch,
+      secrets,
+    );
+    let poppyNeed;
+    // Only an explicit owner decision can install the scoped sender.
+
     const output = await adapter.run({
       env,
       company,
       request,
       redact,
+      approved: b.authorized,
+      pause: (need) => {
+        poppyNeed = need;
+      },
       ...(b.channel === "conversation" && {
         thread: {
           job,
@@ -238,13 +261,28 @@ export async function executePoppy(
           body,
           headers,
           signal,
-          beforeSend: guard,
+          authorize,
+          beforeSend: async (ids) => {
+            await guard(ids);
+            if (
+              authorize &&
+              (await vault.poppyAccount(owner, b.id))?.account !==
+                b.authorized.account
+            )
+              throw Error("blocked");
+          },
         }),
     });
     await current();
     if (typeof output !== "string" || !output.trim()) return stop(unavailable);
-    return { terminal: true, output: redact(output).slice(0, 9000) };
-  } catch {
+    return {
+      terminal: true,
+      output: redact(output).slice(0, 9000),
+      ...(poppyNeed && { poppyNeed }),
+    };
+  } catch (error) {
+    if (Object.hasOwn(messages, error.message))
+      return stop(messages[error.message]);
     return stop(unavailable);
   }
 }

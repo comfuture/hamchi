@@ -1,3 +1,4 @@
+import { challenge, readPolicy, www, messages } from "./poppy-access.js";
 import { createHash } from "node:crypto";
 
 // Always build the outbound question locally. A transcript, a model's tool
@@ -15,7 +16,7 @@ const topics = [
 ];
 const paused = {
   authorization:
-    "기업 로그인이 필요해 대화를 멈췄어요. 계정 연결은 아직 지원하지 않아요.",
+    "기업 로그인이 필요해 대화를 멈췄어요. 작업 기록에서 계정 권한을 확인해 주세요.",
   user_requested:
     "기업이 직접 대화를 요청했어요. 햄치에서는 아직 직접 참여할 수 없어요.",
   extension_required: "이 대화에 필요한 추가 기능을 아직 지원하지 않아요.",
@@ -98,8 +99,11 @@ function applyPage(state, page, redact, hide) {
     if (seen.size >= 512) throw Error("Conversation limit reached");
     seen.add(digest);
     hide(event.id);
-    if (event.type === "authorization" || event.type === "user_requested")
-      state.pause = event.type;
+    if (event.type === "authorization" && !state.pause) {
+      state.pause = "authorization";
+      state.scope = event.scope;
+    }
+    if (event.type === "user_requested") state.pause = event.type;
     if (event.type === "direct_opened") state.pause = "user_requested";
     if (
       event.type !== "message" ||
@@ -131,13 +135,21 @@ function applyPage(state, page, redact, hide) {
   }
 }
 
-async function run({ company, request, send, redact, thread }) {
+async function run({ env, company, request, send, redact, thread, pause }) {
   const { job, owner, binding, read: load, save, hide } = thread;
   const turn = binding.turn;
   const mode = turn?.mode ?? "ask";
-  const endpoint = company.conversations.find(
-    (c) => c.access === "session" && !new URL(c.endpoint).search,
-  )?.endpoint;
+  const service =
+    company.conversations.find(
+      (c) => c.access === "session" && !new URL(c.endpoint).search,
+    ) ??
+    company.conversations.find(
+      (c) =>
+        c.endpoint &&
+        !new URL(c.endpoint).search &&
+        readPolicy(env, company, c.endpoint),
+    );
+  const endpoint = service?.endpoint;
   if (!endpoint)
     return company.conversations.every((c) => c.access === "signed_in")
       ? paused.authorization
@@ -148,7 +160,8 @@ async function run({ company, request, send, redact, thread }) {
     (state.connector !== binding.id ||
       state.owner !== owner ||
       state.company !== company.identifier ||
-      state.endpoint !== endpoint)
+      state.endpoint !== endpoint ||
+      (state.account && state.account !== binding.authorized?.account))
   )
     throw Error("Conversation changed");
   const commit = async () => {
@@ -160,9 +173,10 @@ async function run({ company, request, send, redact, thread }) {
       turn
         ? !state ||
           state.job !== turn.parent ||
-          state.pause ||
           state.closed ||
-          state.waiting !== (mode === "refresh")
+          (mode === "authorize"
+            ? state.pause !== "authorization" || !binding.authorized
+            : state.pause || state.waiting !== (mode === "refresh"))
         : state
     )
       throw Error("Stale turn");
@@ -184,7 +198,11 @@ async function run({ company, request, send, redact, thread }) {
     if (state.result || mode !== "refresh") state.reply = "";
     state.result = null;
     state.waiting = true;
-    if (mode !== "refresh") {
+    if (mode === "authorize") {
+      delete state.pause;
+      delete state.scope;
+      state.account = binding.authorized.account;
+    } else if (mode !== "refresh") {
       state.request = request;
       state.closing = mode === "close";
       state.pending = { id: crypto.randomUUID() };
@@ -197,10 +215,26 @@ async function run({ company, request, send, redact, thread }) {
     }
     await commit();
   }
-  if (state.result) return state.result;
+  const capture = () => {
+    if (
+      state.pause === "authorization" &&
+      !state.closed &&
+      !binding.authorized
+    ) {
+      const need = challenge(env, company, endpoint, state.scope);
+      if (need) pause(need);
+    }
+  };
+  if (state.result) {
+    capture();
+    return state.result;
+  }
   const finish = async () => {
+    capture();
     const notice =
-      paused[state.pause] ??
+      (state.pause === "authorization" && binding.authorized
+        ? messages.insufficient_scope
+        : paused[state.pause]) ??
       (state.closed ? closed : state.waiting ? waiting : null);
     state.result =
       [state.reply, notice].filter(Boolean).join("\n\n") ||
@@ -212,7 +246,16 @@ async function run({ company, request, send, redact, thread }) {
   const signal = AbortSignal.timeout(35000);
   const call = async (url, options = {}) => {
     const response = await send(url, { signal, ...options });
-    if (response.status === 401) {
+    const challengeHeader = www(response);
+    if (
+      response.status === 401 ||
+      (response.status === 403 && response.headers.has("WWW-Authenticate"))
+    ) {
+      if (challengeHeader.error === "invalid_token") {
+        await response.body?.cancel();
+        throw Error("invalid_token");
+      }
+      state.scope = challengeHeader.scope;
       await response.body?.cancel();
       state.pause = "authorization";
       return;
@@ -235,6 +278,10 @@ async function run({ company, request, send, redact, thread }) {
     else if (response.ok) return data;
     else throw Error("Conversation refused");
   };
+  if (service.access === "signed_in" && !binding.authorized) {
+    state.pause = "authorization";
+    state.scope = readPolicy(env, company, endpoint).join(" ");
+  }
   if (state.pause || state.closed || !state.waiting) return finish();
   if (state.pending) {
     hide(state.pending.id);

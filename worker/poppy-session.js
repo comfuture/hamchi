@@ -149,7 +149,6 @@ export function poppyTransport(env, vault, job, descriptor, publicFetch) {
   return async function send(kind, target, options = {}) {
     const {
       method = "GET",
-      access,
       body,
       signal = AbortSignal.timeout(35000),
     } = options;
@@ -158,7 +157,7 @@ export function poppyTransport(env, vault, job, descriptor, publicFetch) {
     let url = https(target.split("#")[0]);
     let redirects = 0,
       retried = false;
-    let update;
+    let update, invalid, nonce;
     for (;;) {
       const signed = kind !== "page" || url.host === company.domain;
       if (!signed && !redirects) throw Error("Unlisted Poppy destination");
@@ -176,6 +175,15 @@ export function poppyTransport(env, vault, job, descriptor, publicFetch) {
         for (const key of allowed)
           if (source.has(key)) headers.set(key, source.get(key));
       }
+      const access = options.authorize
+        ? await options.authorize({
+            service: resource,
+            target: url.href,
+            method,
+            invalid,
+            nonce,
+          })
+        : options.access;
       let ath;
       if (access !== undefined) {
         if (
@@ -188,7 +196,11 @@ export function poppyTransport(env, vault, job, descriptor, publicFetch) {
           !/^[A-Za-z0-9._~+/-]+=*$/.test(access.token)
         )
           throw Error("Invalid Poppy token target");
-        headers.set("Authorization", "Bearer " + access.token);
+        headers.set(
+          "Authorization",
+          (access.proof ? "DPoP " : "Bearer ") + access.token,
+        );
+        if (access.proof) headers.set("DPoP", access.proof);
         ath = digest(access.token);
       }
       const { sid, sub } = await state(update);
@@ -235,6 +247,26 @@ export function poppyTransport(env, vault, job, descriptor, publicFetch) {
           throw Error("Poppy redirect refused");
         url = https(new URL(next, url).href.split("#")[0]);
         continue;
+      }
+      if (options.authorize && response.status === 401) {
+        const challenge = response.headers.get("WWW-Authenticate") ?? "";
+        const requested = response.headers.get("DPoP-Nonce");
+        if (
+          !nonce &&
+          access.proof &&
+          requested &&
+          requested.length <= 512 &&
+          /\berror="use_dpop_nonce"/i.test(challenge)
+        ) {
+          await response.body?.cancel();
+          nonce = requested;
+          continue;
+        }
+        if (!invalid && /\berror="invalid_token"/i.test(challenge)) {
+          await response.body?.cancel();
+          invalid = ath;
+          continue;
+        }
       }
       if (response.status === 429) {
         const retryAt = retryTime(response.headers.get("Retry-After"));

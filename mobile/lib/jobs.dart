@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'api.dart';
+import 'poppy_auth.dart';
 import 'style.dart';
 
 const toolLabels = {
@@ -14,6 +15,7 @@ const toolLabels = {
   'search': '검색',
 };
 String jobStatus(Json data) => switch (data['status']) {
+  'complete' when data['authorization'] is Json => '작업 보류',
   'complete' => '작업 완료',
   'failed' => '작업 실패',
   'cancelled' => '작업 중단',
@@ -265,15 +267,16 @@ class _JobDetailsState extends State<JobDetails> {
   bool sending = false;
   int? responded;
 
-  Future<void> continueConversation(String mode, [String? topic]) async {
+  Future<void> continueConversation(String mode, [String? topic]) =>
+      continueJob({'op': 'conversation', 'mode': mode, 'topic': ?topic});
+
+  Future<void> continueJob(Json action) async {
     if (sending) return;
     setState(() => sending = true);
     try {
       final next = await widget.api.post('/tasks', {
-        'op': 'conversation',
+        ...action,
         'id': widget.id,
-        'mode': mode,
-        'topic': ?topic,
       });
       if (!mounted) return;
       final id = next['job'] as String;
@@ -284,10 +287,69 @@ class _JobDetailsState extends State<JobDetails> {
       );
     } catch (_) {
       if (!mounted) return;
-      setState(() => sending = false);
-      toast(context, '대화 상태가 바뀌었어요. 작업 기록을 다시 확인해 주세요.');
+      toast(context, '작업을 이어가지 못했어요. 최신 작업 상태를 확인해 주세요.');
       await load();
+      if (mounted) setState(() => sending = false);
     }
+  }
+
+  Future<void> checkAccount(Json company) async {
+    if (sending) return;
+    setState(() => sending = true);
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(builder: (_) => PoppyAuth(widget.api, company)),
+    );
+    if (!mounted) return;
+    await load();
+    if (mounted) setState(() => sending = false);
+  }
+
+  Widget authorization(Json info) {
+    final blocked = info['blocked'] == true;
+    final token = info['confirmation'];
+    final ready = token is String && token.isNotEmpty;
+    final company = info['company'];
+    final scopes = (info['scopes'] as List).cast<String>();
+    return Container(
+      decoration: pill(surface, 20),
+      padding: const EdgeInsets.all(16),
+      margin: const EdgeInsets.only(top: 20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(info['domain'], style: bold),
+          const SizedBox(height: 8),
+          Text(switch (company) {
+            _ when blocked => '이전에 사용한 계정과 달라서 작업을 이어갈 수 없어요. 채팅에서 새로 요청해 주세요.',
+            _ when ready => '계속하면 이 요청을 한 번만 실행해요.',
+            Json() => '계정 권한을 확인해 주세요. 돌아오면 계속할 수 있어요.',
+            _ => '지금은 계정 권한을 확인할 수 없어요. 나중에 다시 확인해 주세요.',
+          }, style: const TextStyle(height: 1.5)),
+          if (!blocked && scopes.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            const Text('필요한 권한', style: TextStyle(color: muted)),
+            for (final scope in scopes) Text(scope),
+          ],
+          if (!blocked && (ready || company is Json)) ...[
+            const SizedBox(height: 12),
+            if (sending)
+              const LinearProgressIndicator()
+            else if (ready)
+              FilledButton(
+                onPressed: () =>
+                    continueJob({'op': 'poppy-resume', 'confirmation': token}),
+                child: const Text('연결된 계정으로 계속'),
+              )
+            else if (company is Json)
+              FilledButton(
+                onPressed: () => checkAccount(company),
+                child: const Text('계정 권한 확인'),
+              ),
+          ],
+        ],
+      ),
+    );
   }
 
   Widget conversation(Json info) {
@@ -560,7 +622,9 @@ class _JobDetailsState extends State<JobDetails> {
                   message(context, e['message'], false, onLink: widget.onLink),
                 ],
               ],
-              if (data?['conversation'] case final Json info)
+              if (data?['authorization'] case final Json info) ...[
+                if (!error) authorization(info),
+              ] else if (data?['conversation'] case final Json info)
                 conversation(info),
               if (active)
                 const Padding(

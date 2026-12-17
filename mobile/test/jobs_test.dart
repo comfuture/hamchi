@@ -44,6 +44,104 @@ class _JobApi implements Api {
 }
 
 void main() {
+  testWidgets(
+    'account review reloads a paused conversation without resuming it',
+    (t) async {
+      t.view.physicalSize = const Size(390, 844);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      final api = _PausedApi({'company': _company}, conversation: true);
+      await t.pumpWidget(MaterialApp(home: JobDetails(api, 'paused')));
+      await t.pumpAndSettle();
+      expect(find.text('작업 보류'), findsOneWidget);
+      expect(find.text('shop.example'), findsOneWidget);
+      expect(find.text('orders:read'), findsOneWidget);
+      expect(find.text('이어서 묻기'), findsNothing);
+      expect(find.text('연결된 계정으로 계속'), findsNothing);
+      await t.tap(find.text('계정 권한 확인'));
+      await t.pumpAndSettle();
+      expect(find.text('기업 계정 연결'), findsOneWidget);
+      expect(find.text('권한 선택'), findsOneWidget);
+      expect(api.calls, [_getPaused]);
+      api.authorization = {'confirmation': 'new-confirmation'};
+      await t.pageBack();
+      await t.pumpAndSettle();
+      expect(find.text('연결된 계정으로 계속'), findsOneWidget);
+      expect(find.textContaining('new-confirmation'), findsNothing);
+      expect(find.text('이어서 묻기'), findsNothing);
+      expect(api.calls, [_getPaused, _getPaused]);
+      await t.tap(find.text('연결된 계정으로 계속'));
+      await t.pumpAndSettle();
+      expect(api.calls[2], {
+        'op': 'poppy-resume',
+        'id': 'paused',
+        'confirmation': 'new-confirmation',
+      });
+      expect(find.text('다음 작업 결과'), findsOneWidget);
+    },
+  );
+
+  testWidgets('a confirmed MCP read resumes once even on a double tap', (
+    t,
+  ) async {
+    final api = _PausedApi({'confirmation': 'one-use'});
+    await t.pumpWidget(MaterialApp(home: JobDetails(api, 'paused')));
+    await t.pumpAndSettle();
+    expect(find.text('shop.example'), findsOneWidget);
+    expect(find.text('orders:read'), findsOneWidget);
+    expect(find.text('계정 권한 확인'), findsNothing);
+    expect(api.calls, [_getPaused]);
+    final button = find.text('연결된 계정으로 계속');
+    await t.tap(button);
+    await t.tap(button);
+    await t.pumpAndSettle();
+    expect(api.calls, [
+      _getPaused,
+      {'op': 'poppy-resume', 'id': 'paused', 'confirmation': 'one-use'},
+      {'op': 'get', 'id': 'next'},
+    ]);
+    expect(find.text('다음 작업 결과'), findsOneWidget);
+    expect(button, findsNothing);
+  });
+
+  testWidgets('account mismatch blocks all resume and conversation actions', (
+    t,
+  ) async {
+    final api = _PausedApi({
+      'blocked': true,
+      'company': _company,
+      'confirmation': 'old',
+    }, conversation: true);
+    await t.pumpWidget(MaterialApp(home: JobDetails(api, 'paused')));
+    await t.pumpAndSettle();
+    expect(find.textContaining('채팅에서 새로 요청'), findsOneWidget);
+    expect(find.text('계정 권한 확인'), findsNothing);
+    expect(find.text('연결된 계정으로 계속'), findsNothing);
+    expect(find.text('이어서 묻기'), findsNothing);
+    expect(api.calls, [_getPaused]);
+  });
+
+  testWidgets(
+    'rejected confirmation only refreshes details and never retries',
+    (t) async {
+      final api = _PausedApi({'confirmation': 'old'})..reject = true;
+      await t.pumpWidget(MaterialApp(home: JobDetails(api, 'paused')));
+      await t.pumpAndSettle();
+      api.authorization = {'company': _company};
+      await t.tap(find.text('연결된 계정으로 계속'));
+      await t.pumpAndSettle();
+      expect(api.calls, [
+        _getPaused,
+        {'op': 'poppy-resume', 'id': 'paused', 'confirmation': 'old'},
+        _getPaused,
+      ]);
+      expect(find.text('계정 권한 확인'), findsOneWidget);
+      expect(find.text('연결된 계정으로 계속'), findsNothing);
+      expect(find.textContaining('private'), findsNothing);
+    },
+  );
+
   for (final mode in ['ask', 'close', 'refresh']) {
     testWidgets(
       'restore the selected Company conversation and $mode from history',
@@ -198,6 +296,54 @@ class _ConversationApi extends Fake implements Api {
         'conversation': <String, dynamic>{
           'domain': 'shop.example',
           'topics': mode == 'refresh' ? [] : ['영업시간', '배송비'],
+        },
+    };
+  }
+}
+
+const _getPaused = {'op': 'get', 'id': 'paused'};
+const _company = <String, dynamic>{
+  'id': 'record',
+  'domain': 'shop.example',
+  'identifier': 'https://login.example',
+  'direct': true,
+  'oauthEnabled': true,
+};
+
+class _PausedApi extends Fake implements Api {
+  _PausedApi(this.authorization, {this.conversation = false});
+  Json authorization;
+  final bool conversation;
+  bool reject = false;
+  final calls = <Json>[];
+
+  @override
+  Future<Json> post(String path, Json body) async {
+    calls.add(body);
+    expect(path, '/tasks');
+    if (body['op'] == 'poppy-resume') {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      if (reject) throw StateError('private');
+      return {'job': 'next'};
+    }
+    final paused = body['id'] == 'paused';
+    return {
+      'status': 'complete',
+      'time': 12345,
+      'entries': <Json>[
+        {'kind': 'user', 'message': '주문 내역'},
+        {'kind': 'answer', 'message': paused ? '로그인이 필요해요.' : '다음 작업 결과'},
+      ],
+      if (paused)
+        'authorization': {
+          'domain': 'shop.example',
+          'scopes': ['orders:read'],
+          ...authorization,
+        },
+      if (paused && conversation)
+        'conversation': <String, dynamic>{
+          'domain': 'shop.example',
+          'topics': ['배송비'],
         },
     };
   }

@@ -2,7 +2,12 @@ import { Buffer } from "node:buffer";
 import { randomBytes } from "node:crypto";
 import { discoverCompany } from "./poppy-discovery.js";
 import { companyRequest, listCompanies, summarize } from "./poppy-companies.js";
-import { callbackUri, clientId, newProofKey } from "./poppy-identity.js";
+import {
+  callbackUri,
+  clientId,
+  newProofKey,
+  dpopProof,
+} from "./poppy-identity.js";
 import { directEnabled, makeState } from "./poppy-callback.js";
 import {
   authorizationUrl,
@@ -274,22 +279,92 @@ export class PoppyGrants {
 
   // Internal only. A grant's consent ceiling and each access token's
   // potentially narrower scopes are separate. Never return secrets to the app.
-  refresh(owner, id) {
-    return this.run(() => this.#rotate(owner, id));
-  }
-  async #rotate(owner, id) {
+  async account(owner, id) {
     const row = await this.row(owner, id);
-    if (!row || !directEnabled(this.env)) return null;
-    const { data, save } = await this.record(row.identifier);
-    const grant = data.active;
-    if (!grant || data.id !== id || grant.client !== clientId(this.env))
+    if (!row || !row.direct || !directEnabled(this.env)) return null;
+    const { data } = await this.record(row.identifier);
+    if (
+      data.id &&
+      data.id !== id &&
+      (data.pending || data.active || data.retired.length)
+    )
       return null;
-    if (grant.access?.expires > Date.now() + 30000) return grant.access;
+    const active =
+      data.id === id && data.active?.client === clientId(this.env)
+        ? data.active
+        : null;
+    return {
+      account: active?.account,
+      company: {
+        id,
+        domain: row.domain,
+        identifier: row.identifier,
+        direct: row.direct,
+        oauthEnabled: true,
+        grant: data.id === id ? summary(data) : summary(empty()),
+      },
+    };
+  }
+  refresh(owner, id, request) {
+    return this.run(async () => {
+      const row = await this.row(owner, id);
+      if (!row || !directEnabled(this.env)) return null;
+      const { data, save } = await this.record(row.identifier);
+      const grant = data.active;
+      if (!grant || data.id !== id || grant.client !== clientId(this.env))
+        return null;
+      if (
+        request &&
+        (request.account !== grant.account || request.issuer !== grant.issuer)
+      )
+        return null;
+      const scopes = request?.scopes ?? grant.granted;
+      if (!scopes.length || !scopes.every((s) => grant.granted.includes(s)))
+        return { error: "insufficient_scope" };
+      const access = await this.#rotate(data, save, grant, scopes, request);
+      if (!access || access.error || !request) return access;
+      if (!scopes.every((s) => access.granted.includes(s)))
+        return { error: "insufficient_scope" };
+      const proof =
+        access.type === "dpop"
+          ? await dpopProof(grant.key, request.method, request.target, {
+              token: access.token,
+              nonce: request.nonce,
+            })
+          : undefined;
+      return {
+        identifier: grant.issuer,
+        resource: request.service,
+        token: access.token,
+        proof,
+      };
+    });
+  }
+
+  async #rotate(data, save, grant, scopes, request) {
+    // Only one audience is cached. An omitted resource denotes the default
+    // token, which is still pinned to the service that requested it.
+    const resource = request?.resource;
+    const cached = grant.access;
+    if (
+      cached?.expires > Date.now() + 30000 &&
+      cached.resource === resource &&
+      cached.service === request?.service &&
+      (!request?.invalid || digest(cached.token) !== request.invalid) &&
+      cached.granted.length === scopes.length &&
+      scopes.every((s) => cached.granted.includes(s))
+    )
+      return cached;
     const issued = await tokens(
       this.env,
       grant,
-      { grant_type: "refresh_token", refresh_token: grant.refresh },
-      grant.granted,
+      {
+        grant_type: "refresh_token",
+        refresh_token: grant.refresh,
+        ...(resource && { resource }),
+        ...(request && { scope: scopes.join(" ") }),
+      },
+      scopes,
     );
     if (issued.error === "invalid_grant") {
       delete data.active;
@@ -300,9 +375,12 @@ export class PoppyGrants {
     } else {
       const { refresh, ...access } = issued;
       grant.refresh = refresh ?? grant.refresh;
-      grant.access = access;
+      grant.access = request
+        ? { ...access, resource, service: request.service }
+        : access;
     }
     await save();
-    return issued.error ? null : grant.access;
+    if (issued.error === "invalid_grant") return null;
+    return issued.error ? { error: issued.error } : grant.access;
   }
 }
