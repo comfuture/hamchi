@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { discoverCompany, https } from "./poppy-discovery.js";
+import { openApiService } from "./poppy-openapi.js";
 import { sessionSigner } from "./poppy-identity.js";
 
 const digest = (value) =>
@@ -32,7 +33,7 @@ function conversationRoute(endpoint, url, method) {
 
 // Return the verified service for resource-bound tokens. A common host
 // never authorizes a sibling API or a second channel.
-function destination(company, kind, url, method) {
+function destination(company, kind, url, method, operation) {
   const { apis, tasks, conversations, web, auth } = company;
   const join = web.browser_session_endpoint;
   const path = (u) => u.origin + decodeURIComponent(u.pathname);
@@ -56,6 +57,23 @@ function destination(company, kind, url, method) {
   if (kind === "mcp" && ["GET", "POST", "DELETE"].includes(method)) {
     const service = apis.find((a) => a.type === "mcp" && matches(a.url));
     if (service) return service.url;
+  }
+  if (kind === "openapi" && method === "GET") {
+    const service = openApiService(company, operation, url.href);
+    const reserved = [
+      tasks,
+      ...apis.map((a) => a.url),
+      ...conversations.map((c) => c.endpoint),
+      join && join.replace(/\/$/, "") + "/authorize",
+    ].filter(Boolean);
+    if (
+      service &&
+      !reserved.some((value) => {
+        const prefix = path(new URL(value)).replace(/\/$/, "");
+        return wanted === prefix || wanted.startsWith(prefix + "/");
+      })
+    )
+      return service;
   }
   if (kind === "conversation") {
     const route = conversations.find((c) =>
@@ -165,7 +183,8 @@ export function poppyTransport(env, vault, job, descriptor, publicFetch) {
     for (;;) {
       const signed = kind !== "page" || url.host === company.domain;
       if (!signed && !redirects) throw Error("Unlisted Poppy destination");
-      const resource = signed && destination(company, kind, url, method);
+      const resource =
+        signed && destination(company, kind, url, method, options.route);
       const headers = new Headers();
       if (kind !== "page") {
         const source = new Headers(options.headers);
