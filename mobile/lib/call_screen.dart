@@ -23,7 +23,7 @@ class VoiceView extends StatefulWidget {
   State<VoiceView> createState() => _VoiceViewState();
 }
 
-class _VoiceViewState extends State<VoiceView> {
+class _VoiceViewState extends State<VoiceView> with WidgetsBindingObserver {
   String status = '연결 중…';
   bool muted = false;
   Output output = Output.phone;
@@ -34,6 +34,9 @@ class _VoiceViewState extends State<VoiceView> {
     update,
     widget.session,
     execute: widget.tools.execute,
+    videoChanged: () {
+      if (!call.closed) _changed();
+    },
   );
   void update(String s) {
     if (!mounted) return;
@@ -52,6 +55,7 @@ class _VoiceViewState extends State<VoiceView> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     widget.tools.addListener(_changed);
     call.start().catchError((e) {
       if (call.closed) return;
@@ -74,11 +78,43 @@ class _VoiceViewState extends State<VoiceView> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.tools.removeListener(_changed);
     widget.tools.dispose();
     clock?.cancel();
     call.close();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused) {
+      unawaited(call.video?.stop().catchError((_) {}));
+    }
+  }
+
+  Future<void> camera({bool flip = false}) async {
+    final video = call.video;
+    if (call.closed || !widget.session.connected) return;
+    if (video == null) {
+      toast(context, '이번 통화에서는 카메라를 공유할 수 없어요.');
+      return;
+    }
+    if (video.busy) return;
+    try {
+      if (flip) {
+        await video.flip();
+      } else if (video.preview == null) {
+        await video.start();
+      } else {
+        await video.stop();
+      }
+    } catch (_) {
+      if (mounted && !call.closed) {
+        toast(context, flip ? '카메라를 전환할 수 없어요.' : '카메라 권한과 사용 상태를 확인해 주세요.');
+      }
+    }
   }
 
   Future<void> route(Output next) async {
@@ -163,6 +199,19 @@ class _VoiceViewState extends State<VoiceView> {
     status: status,
     muted: muted,
     output: output,
+    preview: switch (call.video?.preview) {
+      final renderer? => RTCVideoView(
+        renderer,
+        mirror: call.video!.front,
+        objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
+      ),
+      null => null,
+    },
+    onCamera:
+        !call.closed && widget.session.connected && call.video?.busy != true
+        ? camera
+        : null,
+    onFlip: call.video?.busy == false ? () => camera(flip: true) : null,
     onMute: () {
       if (call.closed) return;
       setState(() => muted = !muted);
@@ -180,6 +229,9 @@ class CallScreen extends StatelessWidget {
   const CallScreen({
     super.key,
     this.overlay,
+    this.preview,
+    this.onCamera,
+    this.onFlip,
     required this.seconds,
     required this.status,
     required this.muted,
@@ -188,7 +240,8 @@ class CallScreen extends StatelessWidget {
     required this.onRoute,
     required this.onEnd,
   });
-  final Widget? overlay;
+  final Widget? overlay, preview;
+  final VoidCallback? onCamera, onFlip;
   final int seconds;
   final String status;
   final bool muted;
@@ -196,41 +249,124 @@ class CallScreen extends StatelessWidget {
   final VoidCallback onMute, onEnd;
   final ValueChanged<Output> onRoute;
   String get duration => callDuration(seconds);
+
+  Widget _background(bool apple, Widget controls) {
+    if (preview != null) {
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          const ColoredBox(color: Colors.black),
+          IgnorePointer(child: preview!),
+          const DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Colors.black54,
+                  Colors.transparent,
+                  Colors.transparent,
+                  Colors.black87,
+                  Colors.black87,
+                ],
+                stops: [0, .17, .55, .83, 1],
+              ),
+            ),
+          ),
+          controls,
+        ],
+      );
+    }
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: apple
+            ? const RadialGradient(
+                center: Alignment(-.32, -.56),
+                radius: 1.18,
+                colors: [
+                  Color(0xff8266a9),
+                  Color(0xff493962),
+                  Color(0xff211c31),
+                  Color(0xff100f17),
+                ],
+                stops: [0, .38, .77, 1],
+              )
+            : const LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Color(0xff27223d), bg],
+              ),
+      ),
+      child: controls,
+    );
+  }
+
+  Widget _videoHeader() => Padding(
+    padding: const EdgeInsets.fromLTRB(18, 12, 18, 0),
+    child: Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        DecoratedBox(
+          decoration: pill(const Color(0xa6000000)),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            child: Row(
+              children: [
+                const Text('햄치', style: bold),
+                const SizedBox(width: 12),
+                Text(
+                  duration,
+                  style: const TextStyle(
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        Round(
+          Icons.cameraswitch_rounded,
+          onFlip,
+          '카메라 전환',
+          size: 48,
+          fill: Colors.black54,
+        ),
+      ],
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final apple = isApple(context);
     return Scaffold(
-      body: DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: apple
-              ? const RadialGradient(
-                  center: Alignment(-.32, -.56),
-                  radius: 1.18,
-                  colors: [
-                    Color(0xff8266a9),
-                    Color(0xff493962),
-                    Color(0xff211c31),
-                    Color(0xff100f17),
-                  ],
-                  stops: [0, .38, .77, 1],
-                )
-              : const LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [Color(0xff27223d), bg],
-                ),
-        ),
-        child: SafeArea(
+      body: _background(
+        apple,
+        SafeArea(
           child: LayoutBuilder(
             builder: (_, box) {
               final small = box.maxHeight < 640 || overlay != null;
               final compact = overlay != null && box.maxHeight < 660;
-              final d = small ? 60.0 : 74.0;
+              final wideVideo =
+                  preview != null &&
+                  box.maxHeight < 505 &&
+                  box.maxWidth > box.maxHeight;
+              final d = math.min(
+                small ? 60.0 : 74.0,
+                box.maxWidth / (wideVideo ? 5 : 4) - 12,
+              );
+              final endButton = Round(
+                Icons.call_end_rounded,
+                onEnd,
+                '통화 종료',
+                size: d + 2,
+                fill: const Color(0xffff3b42),
+              );
+
               Widget button(
                 IconData icon,
                 String label,
                 bool active,
-                VoidCallback tap,
+                VoidCallback? tap,
               ) {
                 final face = SizedBox.square(
                   dimension: d,
@@ -240,153 +376,186 @@ class CallScreen extends StatelessWidget {
                     color: active ? bg : Colors.white,
                   ),
                 );
-                return Semantics(
-                  button: true,
-                  toggled: active,
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () {
-                      HapticFeedback.selectionClick();
-                      tap();
-                    },
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        active
-                            ? Container(
-                                decoration: const BoxDecoration(
-                                  color: Colors.white,
-                                  shape: BoxShape.circle,
+                return Expanded(
+                  child: Semantics(
+                    button: true,
+                    enabled: tap != null,
+                    toggled: active,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: tap == null
+                          ? null
+                          : () {
+                              HapticFeedback.selectionClick();
+                              tap();
+                            },
+                      child: Opacity(
+                        opacity: tap == null ? .45 : 1,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            active
+                                ? Container(
+                                    decoration: const BoxDecoration(
+                                      color: Colors.white,
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: face,
+                                  )
+                                : PlatformSurface(
+                                    radius: d,
+                                    tint: const Color(0xff373346),
+                                    child: face,
+                                  ),
+                            const SizedBox(height: 10),
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                label,
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w500,
                                 ),
-                                child: face,
-                              )
-                            : PlatformSurface(
-                                radius: d,
-                                tint: const Color(0xff373346),
-                                child: face,
                               ),
-                        const SizedBox(height: 10),
-                        Text(
-                          label,
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w500,
-                          ),
+                            ),
+                          ],
                         ),
-                      ],
+                      ),
                     ),
                   ),
                 );
               }
 
+              final minHeight = switch ((wideVideo, overlay != null)) {
+                (true, false) => 230.0,
+                (true, true) => 370.0,
+                (false, false) => 505.0,
+                (false, true) => compact ? 525.0 : 650.0,
+              };
               return SingleChildScrollView(
                 child: SizedBox(
-                  height: math.max(
-                    overlay == null
-                        ? 505
-                        : compact
-                        ? 525
-                        : 650,
-                    box.maxHeight,
-                  ),
+                  height: math.max(minHeight, box.maxHeight),
                   child: Column(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                     children: [
                       ?overlay,
-                      const Spacer(flex: 2),
-                      Text(
-                        '햄치',
-                        style: TextStyle(
-                          fontSize: small ? 32 : 40,
-                          letterSpacing: -1.2,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 5),
-                      Text(
-                        duration,
-                        style: const TextStyle(
-                          fontSize: 19,
-                          color: Colors.white70,
-                          fontFeatures: [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                      const Spacer(flex: 2),
-                      if (!compact)
-                        Stack(
-                          alignment: Alignment.center,
-                          children: [
-                            Loop(
-                              ms: 2700,
-                              (t) => Container(
-                                width: small ? 140 : 202,
-                                height: small ? 140 : 202,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: Colors.white.withValues(alpha: .045),
-                                  border: Border.all(
-                                    color: Colors.white.withValues(
-                                      alpha: .07 + .04 * math.sin(t * 6.28),
-                                    ),
-                                  ),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: lilac.withValues(alpha: .13),
-                                      blurRadius: 32 + 12 * math.sin(t * 6.28),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            Container(
-                              padding: const EdgeInsets.all(10),
-                              decoration: const BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: Colors.white10,
-                              ),
-                              child: Ham(size: small ? 100 : 152),
-                            ),
-                          ],
-                        ),
-                      const SizedBox(height: 20),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          if (!muted && status.contains('말하는')) ...[
-                            Loop(
-                              ms: 840,
-                              (t) => Row(
-                                children: List.generate(
-                                  5,
-                                  (i) => Container(
-                                    margin: const EdgeInsets.all(1.5),
-                                    height:
-                                        5 +
-                                        12 *
-                                            (1 + math.sin(t * 6.28 + i * 1.4)) /
-                                            2,
-                                    width: 3,
-                                    decoration: pill(lilac),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 9),
-                          ],
-                          Text(
-                            muted ? '마이크 꺼짐' : status,
-                            style: const TextStyle(
-                              fontSize: 16,
-                              color: Color(0xffeee9ff),
-                              fontWeight: FontWeight.w500,
-                            ),
+                      if (preview != null) ...[
+                        _videoHeader(),
+                        const Spacer(flex: 24),
+                      ] else ...[
+                        const Spacer(flex: 2),
+                        Text(
+                          '햄치',
+                          style: TextStyle(
+                            fontSize: small ? 32 : 40,
+                            letterSpacing: -1.2,
+                            fontWeight: FontWeight.w600,
                           ),
-                        ],
-                      ),
-                      const Spacer(flex: 4),
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 380),
+                        ),
+                        const SizedBox(height: 5),
+                        Text(
+                          duration,
+                          style: const TextStyle(
+                            fontSize: 19,
+                            color: Colors.white70,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                        const Spacer(flex: 2),
+                        if (!compact)
+                          Stack(
+                            alignment: Alignment.center,
+                            children: [
+                              Loop(
+                                ms: 2700,
+                                (t) => Container(
+                                  width: small ? 140 : 202,
+                                  height: small ? 140 : 202,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: Colors.white.withValues(alpha: .045),
+                                    border: Border.all(
+                                      color: Colors.white.withValues(
+                                        alpha: .07 + .04 * math.sin(t * 6.28),
+                                      ),
+                                    ),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: lilac.withValues(alpha: .13),
+                                        blurRadius:
+                                            32 + 12 * math.sin(t * 6.28),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              Container(
+                                padding: const EdgeInsets.all(10),
+                                decoration: const BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: Colors.white10,
+                                ),
+                                child: Ham(size: small ? 100 : 152),
+                              ),
+                            ],
+                          ),
+                      ],
+                      const SizedBox(height: 20),
+                      Container(
+                        decoration: preview == null
+                            ? null
+                            : pill(const Color(0xa6000000)),
+                        padding: preview == null
+                            ? null
+                            : const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 7,
+                              ),
                         child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (!muted && status.contains('말하는')) ...[
+                              Loop(
+                                ms: 840,
+                                (t) => Row(
+                                  children: List.generate(
+                                    5,
+                                    (i) => Container(
+                                      margin: const EdgeInsets.all(1.5),
+                                      height:
+                                          5 +
+                                          12 *
+                                              (1 +
+                                                  math.sin(
+                                                    t * 6.28 + i * 1.4,
+                                                  )) /
+                                              2,
+                                      width: 3,
+                                      decoration: pill(lilac),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 9),
+                            ],
+                            Text(
+                              muted ? '마이크 꺼짐' : status,
+                              style: const TextStyle(
+                                fontSize: 16,
+                                color: Color(0xffeee9ff),
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Spacer(flex: preview == null ? 4 : 2),
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: wideVideo ? 480 : 380,
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             button(
                               apple
@@ -395,6 +564,14 @@ class CallScreen extends StatelessWidget {
                               '음소거',
                               muted,
                               onMute,
+                            ),
+                            button(
+                              apple
+                                  ? CupertinoIcons.video_camera_solid
+                                  : Icons.videocam_rounded,
+                              '카메라',
+                              preview != null,
+                              onCamera,
                             ),
                             button(
                               apple
@@ -418,17 +595,12 @@ class CallScreen extends StatelessWidget {
                                     : Output.bluetooth,
                               ),
                             ),
+                            if (wideVideo)
+                              Expanded(child: Center(child: endButton)),
                           ],
                         ),
                       ),
-                      const Spacer(flex: 2),
-                      Round(
-                        Icons.call_end_rounded,
-                        onEnd,
-                        '통화 종료',
-                        size: d + 2,
-                        fill: const Color(0xffff3b42),
-                      ),
+                      if (!wideVideo) ...[const Spacer(flex: 2), endButton],
                       const Spacer(flex: 2),
                     ],
                   ),

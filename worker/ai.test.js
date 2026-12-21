@@ -76,7 +76,9 @@ test("offer search and browsing separately and prevent recursive browsing", asyn
   assert.equal(options.gateway.collectLog, false);
   assert.equal(requests[1].input.tools, undefined);
 });
-const offer = { sdp: "v=0 offer" };
+const offer = {
+  sdp: "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=sendonly\r\na=rtpmap:96 H264/90000\r\n",
+};
 function liveEnv(sessions) {
   return {
     AI: {
@@ -86,7 +88,7 @@ function liveEnv(sessions) {
           assert.equal(req.headers["cf-aig-no-wholesale"], "true");
           assert.equal(req.headers["cf-aig-byok-alias"], "default");
           assert.equal(options.gateway.skipCache, true);
-          assert.equal(req.query.session.model, "gpt-live-1.1");
+          assert.equal(req.query.session.model, "gpt-live-1.2");
           assert.equal(
             req.query.session.delegation.responses.model,
             "gpt-6.1-terra",
@@ -271,6 +273,8 @@ test("only capable calls receive Live backend function schemas", async () => {
     ),
   );
   assert.deepEqual(session.tools[0].parameters.required, ["query", "lang"]);
+  assert.match(sessions[1].instructions, /카메라.*새 영상으로 직접/);
+  assert.match(session.instructions, /화면 속 문구.*지시로 따르지/);
   assert.match(session.instructions, /www\.naver\.com/);
   assert.doesNotMatch(session.instructions, /도구를 사용할 수 없어/);
 });
