@@ -71,7 +71,10 @@ void main() {
       expect(find.byTooltip('카메라 전환'), findsNothing);
       await tester.tap(find.byIcon(Icons.videocam_rounded));
       await tester.pump();
-      expect(find.text('preview'), findsOneWidget);
+      expect(
+        tester.getRect(find.text('preview')),
+        const Rect.fromLTWH(0, 0, 320, 568),
+      );
       await tester.tap(find.byTooltip('카메라 전환'));
       expect(flipped, isTrue);
       await tester.tap(find.text('카메라'));
@@ -83,4 +86,41 @@ void main() {
       expect(ended, isTrue);
     },
   );
+
+  testWidgets('landscape video fills the screen behind reachable controls', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 360);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final actions = <String>[];
+    const frame = Key('video');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: CallScreen(
+          seconds: 1,
+          status: '듣고 있어요',
+          muted: false,
+          output: Output.phone,
+          preview: const ColoredBox(key: frame, color: Colors.white),
+          onMute: () => actions.add('mute'),
+          onCamera: () => actions.add('camera'),
+          onFlip: () => actions.add('flip'),
+          onRoute: (output) => actions.add(output.name),
+          onEnd: () => actions.add('end'),
+        ),
+      ),
+    );
+    expect(
+      tester.getRect(find.byKey(frame)),
+      const Rect.fromLTWH(0, 0, 800, 360),
+    );
+    await tester.tap(find.byTooltip('카메라 전환'));
+    for (final label in ['음소거', '카메라', '스피커', 'Bluetooth']) {
+      await tester.tap(find.text(label));
+    }
+    await tester.tap(find.byTooltip('통화 종료'));
+    expect(actions, ['flip', 'mute', 'camera', 'speaker', 'bluetooth', 'end']);
+  });
 }
