@@ -47,6 +47,16 @@ class _Preview extends Fake implements RTCVideoRenderer {
 }
 
 void main() {
+  test('Live needs an H.264 sender even when other video codecs exist', () {
+    final codecs = [
+      RTCRtpCodecCapability(clockRate: 90000, mimeType: 'video/VP8'),
+    ];
+    final sender = RTCRtpCapabilities(codecs: codecs);
+    expect(CallVideo.supportsLive(sender), isFalse);
+    codecs.add(RTCRtpCodecCapability(clockRate: 90000, mimeType: 'video/H264'));
+    expect(CallVideo.supportsLive(sender), isTrue);
+  });
+
   late _Sender sender;
   late CallVideo video;
   late List<Json> events;

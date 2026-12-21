@@ -96,11 +96,14 @@ class Call {
     // GPT-Live needs video in the first offer, even for voice-first calls.
     String? cameraSenderId;
     try {
-      final camera = await peer.addTransceiver(
-        kind: RTCRtpMediaType.RTCRtpMediaTypeVideo,
-        init: RTCRtpTransceiverInit(direction: TransceiverDirection.SendOnly),
-      );
-      cameraSenderId = camera.sender.senderId;
+      final capabilities = await getRtpSenderCapabilities('video');
+      if (!closed && CallVideo.supportsLive(capabilities)) {
+        final camera = await peer.addTransceiver(
+          kind: RTCRtpMediaType.RTCRtpMediaTypeVideo,
+          init: RTCRtpTransceiverInit(direction: TransceiverDirection.SendOnly),
+        );
+        cameraSenderId = camera.sender.senderId;
+      }
     } catch (_) {
       // Voice is still available on devices without video support.
     }
@@ -160,7 +163,9 @@ class Call {
         status('연결이 끊어졌어요');
       }
     };
-    final offer = await peer.createOffer();
+    // flutter_webrtc defaults to OfferToReceiveVideo, which adds a second
+    // video section. Use only the microphone and send-only camera above.
+    final offer = await peer.createOffer({});
     await peer.setLocalDescription(offer);
     if (closed) return;
     final answer = await api.post('/voice', {

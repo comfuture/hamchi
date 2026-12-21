@@ -9,6 +9,13 @@ class CallVideo {
   final void Function() changed;
   final void Function(Json) send;
 
+  // A device can decode H.264 without having the encoder GPT-Live needs.
+  static bool supportsLive(RTCRtpCapabilities sender) =>
+      sender.codecs?.any(
+        (codec) => codec.mimeType.toLowerCase() == 'video/h264',
+      ) ??
+      false;
+
   RTCVideoRenderer? preview;
   bool front = false;
   bool busy = false;

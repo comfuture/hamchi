@@ -96,12 +96,12 @@ class _VoiceViewState extends State<VoiceView> with WidgetsBindingObserver {
 
   Future<void> camera({bool flip = false}) async {
     final video = call.video;
-    if (call.closed ||
-        !widget.session.connected ||
-        video == null ||
-        video.busy) {
+    if (call.closed || !widget.session.connected) return;
+    if (video == null) {
+      toast(context, '이번 통화에서는 카메라를 공유할 수 없어요.');
       return;
     }
+    if (video.busy) return;
     try {
       if (flip) {
         await video.flip();
@@ -204,7 +204,7 @@ class _VoiceViewState extends State<VoiceView> with WidgetsBindingObserver {
       null => null,
     },
     onCamera:
-        !call.closed && widget.session.connected && call.video?.busy == false
+        !call.closed && widget.session.connected && call.video?.busy != true
         ? camera
         : null,
     onFlip: call.video?.busy == false ? () => camera(flip: true) : null,
