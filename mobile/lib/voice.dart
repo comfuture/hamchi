@@ -3,18 +3,26 @@ import 'dart:convert';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'api.dart';
 import 'call_history.dart';
+import 'call_video.dart';
 import 'call_cues.dart';
 import 'voice_functions.dart';
 
 class Call {
-  Call(this.api, this.status, this.session, {VoiceExecutor? execute})
-    : functions = execute == null ? null : VoiceFunctions(execute);
+  Call(
+    this.api,
+    this.status,
+    this.session, {
+    VoiceExecutor? execute,
+    required this.videoChanged,
+  }) : functions = execute == null ? null : VoiceFunctions(execute);
   final VoiceFunctions? functions;
   Future<void> _tools(List<Json> calls) async {
     final events = await functions!.run(calls);
     if (!closed && events.isNotEmpty) await _send(events);
   }
 
+  final void Function() videoChanged;
+  CallVideo? video;
   final Api api;
   final void Function(String) status;
   final CallSession session;
@@ -85,6 +93,18 @@ class Call {
     };
     await peer.addTrack(input.getAudioTracks().first, input);
     if (closed) return;
+    // GPT-Live needs video in the first offer, even for voice-first calls.
+    String? cameraSenderId;
+    try {
+      final camera = await peer.addTransceiver(
+        kind: RTCRtpMediaType.RTCRtpMediaTypeVideo,
+        init: RTCRtpTransceiverInit(direction: TransceiverDirection.SendOnly),
+      );
+      cameraSenderId = camera.sender.senderId;
+    } catch (_) {
+      // Voice is still available on devices without video support.
+    }
+    if (closed) return;
     final data = await peer.createDataChannel(
       'oai-events',
       RTCDataChannelInit(),
@@ -104,6 +124,8 @@ class Call {
           connectTimer?.cancel();
           status('통화 연결됨');
           unawaited(cues.connected());
+        case 'session.resumed':
+          video?.report();
         case 'session.input_transcript.delta':
           _speaking('말씀하세요');
         case 'session.output_transcript.delta':
@@ -153,6 +175,26 @@ class Call {
       RTCSessionDescription(answer['sdp'], 'answer'),
     );
     if (closed) return;
+    if (cameraSenderId != null) {
+      try {
+        // iOS identifies a transceiver by its MID, assigned during negotiation.
+        final transceivers = await peer.getTransceivers();
+        final negotiated = transceivers.firstWhere(
+          (t) => t.sender.senderId == cameraSenderId,
+        );
+        if (await negotiated.getCurrentDirection() ==
+                TransceiverDirection.SendOnly &&
+            !closed) {
+          video = CallVideo(negotiated.sender, videoChanged, (event) {
+            if (!closed) unawaited(_send([event]));
+          });
+          videoChanged();
+        }
+      } catch (_) {
+        // A rejected video section must not interrupt the audio session.
+      }
+    }
+    if (closed) return;
     await Helper.setSpeakerphoneOn(false);
     if (closed) return;
     timer = Timer(const Duration(minutes: 5), () {
@@ -178,6 +220,7 @@ class Call {
     cues.stop();
     session.finish();
     timer?.cancel();
+    await video?.stop().catchError((_) {});
     for (final track in stream?.getTracks() ?? <MediaStreamTrack>[]) {
       await track.stop();
     }

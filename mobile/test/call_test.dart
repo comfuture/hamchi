@@ -40,4 +40,47 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'video controls stay reachable alongside a tool on a small phone',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 568);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      var sharing = false, flipped = false, ended = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StatefulBuilder(
+            builder: (_, update) => CallScreen(
+              seconds: 42,
+              status: '듣고 있어요',
+              muted: false,
+              output: Output.phone,
+              overlay: const SizedBox(height: 140),
+              preview: sharing ? const Text('preview') : null,
+              onCamera: () => update(() => sharing = !sharing),
+              onFlip: () => flipped = true,
+              onMute: () {},
+              onRoute: (_) {},
+              onEnd: () => ended = true,
+            ),
+          ),
+        ),
+      );
+      expect(find.byTooltip('카메라 전환'), findsNothing);
+      await tester.tap(find.byIcon(Icons.videocam_rounded));
+      await tester.pump();
+      expect(find.text('preview'), findsOneWidget);
+      await tester.tap(find.byTooltip('카메라 전환'));
+      expect(flipped, isTrue);
+      await tester.tap(find.text('카메라'));
+      await tester.pump();
+      expect(find.text('preview'), findsNothing);
+      expect(find.text('00:42'), findsOneWidget);
+      expect(ended, isFalse);
+      await tester.tap(find.byTooltip('통화 종료'));
+      expect(ended, isTrue);
+    },
+  );
 }

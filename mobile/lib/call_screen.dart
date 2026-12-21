@@ -23,7 +23,7 @@ class VoiceView extends StatefulWidget {
   State<VoiceView> createState() => _VoiceViewState();
 }
 
-class _VoiceViewState extends State<VoiceView> {
+class _VoiceViewState extends State<VoiceView> with WidgetsBindingObserver {
   String status = '연결 중…';
   bool muted = false;
   Output output = Output.phone;
@@ -34,6 +34,9 @@ class _VoiceViewState extends State<VoiceView> {
     update,
     widget.session,
     execute: widget.tools.execute,
+    videoChanged: () {
+      if (!call.closed) _changed();
+    },
   );
   void update(String s) {
     if (!mounted) return;
@@ -52,6 +55,7 @@ class _VoiceViewState extends State<VoiceView> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     widget.tools.addListener(_changed);
     call.start().catchError((e) {
       if (call.closed) return;
@@ -74,11 +78,43 @@ class _VoiceViewState extends State<VoiceView> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.tools.removeListener(_changed);
     widget.tools.dispose();
     clock?.cancel();
     call.close();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused) {
+      unawaited(call.video?.stop().catchError((_) {}));
+    }
+  }
+
+  Future<void> camera({bool flip = false}) async {
+    final video = call.video;
+    if (call.closed ||
+        !widget.session.connected ||
+        video == null ||
+        video.busy) {
+      return;
+    }
+    try {
+      if (flip) {
+        await video.flip();
+      } else if (video.preview == null) {
+        await video.start();
+      } else {
+        await video.stop();
+      }
+    } catch (_) {
+      if (mounted && !call.closed) {
+        toast(context, flip ? '카메라를 전환할 수 없어요.' : '카메라 권한과 사용 상태를 확인해 주세요.');
+      }
+    }
   }
 
   Future<void> route(Output next) async {
@@ -163,6 +199,15 @@ class _VoiceViewState extends State<VoiceView> {
     status: status,
     muted: muted,
     output: output,
+    preview: switch (call.video?.preview) {
+      final renderer? => RTCVideoView(renderer, mirror: call.video!.front),
+      null => null,
+    },
+    onCamera:
+        !call.closed && widget.session.connected && call.video?.busy == false
+        ? camera
+        : null,
+    onFlip: call.video?.busy == false ? () => camera(flip: true) : null,
     onMute: () {
       if (call.closed) return;
       setState(() => muted = !muted);
@@ -180,6 +225,9 @@ class CallScreen extends StatelessWidget {
   const CallScreen({
     super.key,
     this.overlay,
+    this.preview,
+    this.onCamera,
+    this.onFlip,
     required this.seconds,
     required this.status,
     required this.muted,
@@ -188,7 +236,8 @@ class CallScreen extends StatelessWidget {
     required this.onRoute,
     required this.onEnd,
   });
-  final Widget? overlay;
+  final Widget? overlay, preview;
+  final VoidCallback? onCamera, onFlip;
   final int seconds;
   final String status;
   final bool muted;
@@ -225,12 +274,12 @@ class CallScreen extends StatelessWidget {
             builder: (_, box) {
               final small = box.maxHeight < 640 || overlay != null;
               final compact = overlay != null && box.maxHeight < 660;
-              final d = small ? 60.0 : 74.0;
+              final d = math.min(small ? 60.0 : 74.0, box.maxWidth / 4 - 12);
               Widget button(
                 IconData icon,
                 String label,
                 bool active,
-                VoidCallback tap,
+                VoidCallback? tap,
               ) {
                 final face = SizedBox.square(
                   dimension: d,
@@ -240,40 +289,51 @@ class CallScreen extends StatelessWidget {
                     color: active ? bg : Colors.white,
                   ),
                 );
-                return Semantics(
-                  button: true,
-                  toggled: active,
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () {
-                      HapticFeedback.selectionClick();
-                      tap();
-                    },
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        active
-                            ? Container(
-                                decoration: const BoxDecoration(
-                                  color: Colors.white,
-                                  shape: BoxShape.circle,
+                return Expanded(
+                  child: Semantics(
+                    button: true,
+                    enabled: tap != null,
+                    toggled: active,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: tap == null
+                          ? null
+                          : () {
+                              HapticFeedback.selectionClick();
+                              tap();
+                            },
+                      child: Opacity(
+                        opacity: tap == null ? .45 : 1,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            active
+                                ? Container(
+                                    decoration: const BoxDecoration(
+                                      color: Colors.white,
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: face,
+                                  )
+                                : PlatformSurface(
+                                    radius: d,
+                                    tint: const Color(0xff373346),
+                                    child: face,
+                                  ),
+                            const SizedBox(height: 10),
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                label,
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w500,
                                 ),
-                                child: face,
-                              )
-                            : PlatformSurface(
-                                radius: d,
-                                tint: const Color(0xff373346),
-                                child: face,
                               ),
-                        const SizedBox(height: 10),
-                        Text(
-                          label,
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w500,
-                          ),
+                            ),
+                          ],
                         ),
-                      ],
+                      ),
                     ),
                   ),
                 );
@@ -290,6 +350,7 @@ class CallScreen extends StatelessWidget {
                     box.maxHeight,
                   ),
                   child: Column(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                     children: [
                       ?overlay,
                       const Spacer(flex: 2),
@@ -311,7 +372,40 @@ class CallScreen extends StatelessWidget {
                         ),
                       ),
                       const Spacer(flex: 2),
-                      if (!compact)
+                      if (preview != null)
+                        Flexible(
+                          flex: 32,
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxHeight: 320),
+                            child: AspectRatio(
+                              aspectRatio: compact ? 4 / 3 : 9 / 16,
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(24),
+                                child: ColoredBox(
+                                  color: Colors.black,
+                                  child: Stack(
+                                    fit: StackFit.expand,
+                                    children: [
+                                      preview!,
+                                      Positioned(
+                                        right: 6,
+                                        bottom: 6,
+                                        child: Round(
+                                          Icons.cameraswitch_rounded,
+                                          onFlip,
+                                          '카메라 전환',
+                                          size: 48,
+                                          fill: Colors.black54,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        )
+                      else if (!compact)
                         Stack(
                           alignment: Alignment.center,
                           children: [
@@ -386,7 +480,6 @@ class CallScreen extends StatelessWidget {
                       ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 380),
                         child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                           children: [
                             button(
                               apple
@@ -395,6 +488,14 @@ class CallScreen extends StatelessWidget {
                               '음소거',
                               muted,
                               onMute,
+                            ),
+                            button(
+                              apple
+                                  ? CupertinoIcons.video_camera_solid
+                                  : Icons.videocam_rounded,
+                              '카메라',
+                              preview != null,
+                              onCamera,
                             ),
                             button(
                               apple

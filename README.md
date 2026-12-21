@@ -28,6 +28,7 @@ flutter run --dart-define=WORKER=your-worker.example.com
 - 브라우저는 화면 탭으로 클릭하고 길게 눌러 포인터를 옮깁니다. 세로로 쓸면 스크롤됩니다. 선택한 입력란에 아래 입력창의 텍스트를 보낸 다음 필요하면 Enter를 누릅니다. 채팅, 통화, 사이드바가 같은 탭을 사용합니다. 네이버를 연 뒤 “여기서 뉴스를 검색해 주세요”라고 요청하면 열린 탭에서 이어갑니다.
 - 브라우저 상단의 + 버튼으로 새 탭을 열고 탭의 × 버튼으로 닫습니다. 탭마다 별도 Chromium 세션을 사용해 쿠키를 공유하지 않습니다. 같은 사이트가 이미 열려 있으면 해당 탭을 우선 사용합니다. 보호된 탭에서 다른 사이트로 이동하는 요청은 별도 탭에서 엽니다. 사용자 조작과 에이전트 명령 없이 15분이 지나면 종료됩니다. 네트워크 연결이 끊기거나 앱을 종료하면 더 일찍 닫힐 수 있습니다.
 - 전화 버튼을 누르면 연결음이 울립니다. WebRTC 세션이 열리면 짧은 알림음 뒤에 햄치가 먼저 용건을 묻습니다. 사용자가 먼저 말하면 인사를 생략합니다. 원형 버튼으로 음소거, 스피커, 연결된 통화용 Bluetooth 장치를 선택합니다. 빨간 버튼으로 종료합니다. 통화는 5분까지 이어집니다. 채팅의 통화 기록을 누르거나 설정 → 통화기록에서 과거 통화를 선택하면 화자별 전사를 볼 수 있습니다. 오디오는 앱에 녹음하지 않습니다. 전사는 기기의 보안 저장소에, 통화 목록은 앱 환경설정에 따로 보관합니다.
+- 통화가 연결되면 **카메라**를 눌러 후면 카메라 영상을 햄치와 공유합니다. 미리보기에서 전면과 후면을 전환할 수 있습니다. **카메라**를 다시 누르거나 앱을 백그라운드로 보내면 영상 공유가 끝나고 음성 통화는 이어집니다. 앱은 영상을 저장하지 않습니다. [GPT-Live는 일부 프레임을 골라 확인합니다](https://developers.openai.com/api/docs/guides/voice-webrtc?api=live#share-video). 작은 글씨는 가까이 비추고 잠시 멈춰 주세요.
 - GPT-Live가 대화를 들으면서 동시에 말합니다. 의미 있는 요청에만 반응하도록 지시하며, 통화 기록에서 짧은 추임새만 있는 발화는 제외합니다. 실제 끼어들기 시점은 모델의 판단에 따라 달라집니다.
 - “브라우저에서 네이버를 열어 주세요”, “셸을 열어 주세요”, “여행 예산을 계산하고 검산해 주세요”처럼 음성으로 요청할 수 있습니다. 통화 상단에서 같은 브라우저, 셸, 작업을 열고 돌아올 수 있습니다. 통화를 종료해도 브라우저 탭, 셸, 독립 작업이 앱에 남습니다. 음성으로 맡긴 명령 실행은 독립 작업의 격리된 셸에서 처리합니다.
 - 설정 → 통화 음성에서 다음 통화의 목소리를 고릅니다. 기본 ‘햇살 스타일’은 [GPT-Live의 한국어 여성 음성 Noeul](https://developers.openai.com/api/docs/guides/live-conversations#voice-options)에 밝은 말투를 지정한 프리셋입니다. 지원이 끝난 음성을 선택했던 경우에도 이 프리셋으로 시작합니다. 시뮬레이터에서 소리가 안 들리면 I/O → Audio Output을 확인하세요.
@@ -135,7 +136,7 @@ HTTPS 페이지에서 로그인, 비밀번호, API 키 또는 토큰 입력란�
 
 ## Worker 운영과 기기 등록
 
-Worker 한 개에 Workers AI, Browser Run, D1, SQLite Durable Objects, Workflows, 정적 에셋을 바인딩합니다. Node.js 24 환경에서 검증했습니다. 최초 빌드에는 linux/arm64 컨테이너를 실행할 수 있는 Docker가 필요합니다. `worker/build-python.sh`가 별도 읽기 전용 디스크를 만들고 `prepare-shell.mjs`가 이미지와 각 조각의 SHA-256을 `python-image.json`과 비교합니다. 이미 검증된 에셋이 있으면 Docker 빌드를 생략합니다. 설치별 셸 Durable Object는 도구 디스크만 SQLite에 캐시하고 마지막 시작 후 7일이 지나면 캐시 테이블을 삭제합니다. AI Gateway `default`의 Provider Keys에 OpenAI 키를 `default` 별칭으로 등록하세요. 모든 OpenAI 호출은 이 키를 지정하고 `cf-aig-no-wholesale: true`로 Unified Billing 전환을 차단합니다. 채팅, 검색 요약, 메모리, 장기 작업 및 통화 중 도구 판단은 `gpt-6.1-terra`, 음성은 `gpt-live-1.1`을 사용합니다. 신규 환경에서는 `worker/wrangler.jsonc`의 Worker 이름을 본인 환경에 맞게 바꾸세요.
+Worker 한 개에 Workers AI, Browser Run, D1, SQLite Durable Objects, Workflows, 정적 에셋을 바인딩합니다. Node.js 24 환경에서 검증했습니다. 최초 빌드에는 linux/arm64 컨테이너를 실행할 수 있는 Docker가 필요합니다. `worker/build-python.sh`가 별도 읽기 전용 디스크를 만들고 `prepare-shell.mjs`가 이미지와 각 조각의 SHA-256을 `python-image.json`과 비교합니다. 이미 검증된 에셋이 있으면 Docker 빌드를 생략합니다. 설치별 셸 Durable Object는 도구 디스크만 SQLite에 캐시하고 마지막 시작 후 7일이 지나면 캐시 테이블을 삭제합니다. AI Gateway `default`의 Provider Keys에 OpenAI 키를 `default` 별칭으로 등록하세요. 모든 OpenAI 호출은 이 키를 지정하고 `cf-aig-no-wholesale: true`로 Unified Billing 전환을 차단합니다. 채팅, 검색 요약, 메모리, 장기 작업 및 통화 중 도구 판단은 `gpt-6.1-terra`, 음성과 카메라 영상은 `gpt-live-1.2`를 사용합니다. 신규 환경에서는 `worker/wrangler.jsonc`의 Worker 이름을 본인 환경에 맞게 바꾸세요.
 
 공개 검색에는 [DeepSeek 독립 검색 API](https://api-docs.deepseek.com/guides/search/)를 사용합니다. AI Gateway `default`의 Provider Keys에 DeepSeek 키를 `hamchi` 별칭으로 등록하세요. Worker가 저장된 키로 `v1/tools/search`를 호출합니다. 검색어와 언어 조건만 전달하고 채팅 이력과 사용자 설정을 보내지 않습니다. DeepSeek 호출은 자체 계정 잔액을 사용하며 오류나 빈 결과에 다른 유료 검색을 반복하지 않습니다.
 
