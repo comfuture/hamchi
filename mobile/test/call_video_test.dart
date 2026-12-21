@@ -7,9 +7,11 @@ import 'package:hamchi/call_video.dart';
 class _Sender extends Fake implements RTCRtpSender {
   final tracks = <MediaStreamTrack?>[];
   bool reject = false;
+  Completer<void>? detach;
   @override
   Future<void> replaceTrack(MediaStreamTrack? track) async {
     if (reject) throw StateError('cannot attach');
+    if (track == null) await detach?.future;
     tracks.add(track);
   }
 }
@@ -109,6 +111,22 @@ void main() {
       );
     },
   );
+
+  test('stop waits for detachment and releases even if it fails', () async {
+    final stream = _Stream();
+    final view = _Preview();
+    await video.start(capture: (_) async => stream, renderer: () => view);
+    final detach = sender.detach = Completer<void>();
+    final stopping = expectLater(video.stop(), throwsStateError);
+    await pumpEventQueue();
+    expect(stream.track.stopped, isFalse);
+    expect(view.disposed, isFalse);
+    detach.completeError(StateError('sender closed'));
+    await stopping;
+    expect(stream.track.stopped && stream.disposed && view.disposed, isTrue);
+    expect(video.busy, isFalse);
+    expect(video.preview, isNull);
+  });
 
   test('a pending permission request cannot publish after hangup', () async {
     final permission = Completer<MediaStream>();
