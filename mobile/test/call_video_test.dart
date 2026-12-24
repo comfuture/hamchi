@@ -8,6 +8,17 @@ class _Sender extends Fake implements RTCRtpSender {
   final tracks = <MediaStreamTrack?>[];
   bool reject = false;
   Completer<void>? detach;
+  Completer<bool>? configuring;
+  @override
+  final parameters = RTCRtpParameters(
+    encodings: [RTCRtpEncoding(maxBitrate: 900000)],
+  );
+  @override
+  Future<bool> setParameters(RTCRtpParameters value) async {
+    expect(value, same(parameters));
+    return await configuring?.future ?? true;
+  }
+
   @override
   Future<void> replaceTrack(MediaStreamTrack? track) async {
     if (reject) throw StateError('cannot attach');
@@ -17,6 +28,9 @@ class _Sender extends Fake implements RTCRtpSender {
 }
 
 class _Track extends Fake implements MediaStreamTrack {
+  Json settings = {'width': 1920, 'height': 1080};
+  @override
+  Json getSettings() => settings;
   @override
   StreamTrackCallback? onEnded;
   bool stopped = false;
@@ -78,11 +92,23 @@ void main() {
           capture: (constraints) async {
             expect(constraints['audio'], isFalse);
             expect(constraints['video']['facingMode'], 'environment');
+            expect(constraints['video']['width'], 1920);
+            expect(constraints['video']['height'], 1080);
+            expect(constraints['video']['frameRate'], 30);
             return stream;
           },
           renderer: () => view,
         );
         expect(video.preview, view);
+        expect(view.srcObject, same(stream));
+        final encoding = sender.parameters.encodings!.single;
+        expect(encoding.scaleResolutionDownBy, 1.5);
+        expect(encoding.maxFramerate, 15);
+        expect(encoding.maxBitrate, 900000);
+        expect(
+          sender.parameters.degradationPreference,
+          RTCDegradationPreference.MAINTAIN_RESOLUTION,
+        );
         expect(sender.tracks.last, stream.track);
         expect(events.last['content'], contains('후면'));
         if (i == 0) {
@@ -112,6 +138,56 @@ void main() {
     },
   );
 
+  test('a smaller camera format is not downscaled twice', () async {
+    final stream = _Stream();
+    stream.track.settings = {'width': 720, 'height': 1280};
+    await video.start(capture: (_) async => stream, renderer: _Preview.new);
+    expect(sender.parameters.encodings!.single.scaleResolutionDownBy, 1.0);
+    await video.stop();
+  });
+
+  test(
+    'unsupported encoder settings retain the original camera budget',
+    () async {
+      for (final throws in [false, true]) {
+        final configuring = sender.configuring = Completer<bool>();
+        final stream = _Stream();
+        final start = video.start(
+          capture: (constraints) async {
+            expect(constraints['video'], {
+              'facingMode': 'environment',
+              'width': 1280,
+              'height': 720,
+              'frameRate': 15,
+            });
+            return stream;
+          },
+          renderer: _Preview.new,
+        );
+        if (throws) {
+          configuring.completeError(UnsupportedError('scale'));
+        } else {
+          configuring.complete(false);
+        }
+        await start;
+        expect(sender.tracks.last, stream.track);
+        await video.stop();
+      }
+    },
+  );
+
+  test('hanging up during encoder setup never opens the camera', () async {
+    final configuring = sender.configuring = Completer<bool>();
+    final starting = video.start(
+      capture: (_) => fail('camera opened after hangup'),
+    );
+    await video.stop();
+    configuring.complete(true);
+    await starting;
+    expect(sender.tracks, isEmpty);
+    expect(events, isEmpty);
+  });
+
   test('stop waits for detachment and releases even if it fails', () async {
     final stream = _Stream();
     final view = _Preview();
@@ -133,6 +209,7 @@ void main() {
     final stream = _Stream();
     final start = video.start(capture: (_) => permission.future);
     await video.start(capture: (_) => fail('duplicate capture'));
+    await pumpEventQueue();
     await video.stop();
     permission.complete(stream);
     await start;
