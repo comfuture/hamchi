@@ -112,9 +112,13 @@ class _SuggestionsState extends State<MentionSuggestions> {
     if (setup && target.setup != null) {
       if (connecting) return;
       connecting = true;
-      widget.focus.unfocus();
-      final ok = await showProviderForm(context, widget.api, target.setup!);
-      connecting = false;
+      final bool ok;
+      try {
+        widget.focus.unfocus();
+        ok = await showProviderForm(context, widget.api, target.setup!);
+      } finally {
+        connecting = false;
+      }
       if (!mounted) return;
       widget.focus.requestFocus();
       if (!ok || value.text != widget.input.text) return;

@@ -5,10 +5,12 @@ import 'package:hamchi/mentions.dart';
 
 class _Api extends Fake implements Api {
   final calls = <Json>[];
+  bool failSave = false;
   @override
   Future<Json> post(String path, Json data) async {
     expect(path, '/connections');
     calls.add(data);
+    if (failSave && data['op'] == 'save') throw StateError('offline');
     return {
       'companies': [
         {
@@ -75,8 +77,15 @@ void main() {
     await t.enterText(find.byType(TextField), '@트립');
     await t.pump(const Duration(milliseconds: 200));
     await t.pumpAndSettle();
+    api.failSave = true;
     await t.tap(find.text('연결'));
     await t.pumpAndSettle();
+    expect(text.text, '@트립');
+    expect(find.textContaining('서비스에 연결하지 못했어요'), findsOneWidget);
+    api.failSave = false;
+    await t.tap(find.text('연결'));
+    await t.pumpAndSettle();
+    expect(api.calls.where((call) => call['op'] == 'save'), hasLength(2));
     expect(api.calls.last, {'op': 'save', 'provider': 'trip', 'kind': 'mcp'});
     expect(text.text, '@Trip.com ');
     expect(find.byType(BottomSheet), findsNothing);

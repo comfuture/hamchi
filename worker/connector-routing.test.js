@@ -442,3 +442,19 @@ test("a signed Trip.com preset saves even with no tools and never retries or sil
   assert.equal(other.items.length, 0);
   assert.ok(other.providers.some((p) => p.id === "trip"));
 });
+
+test("checking a deleted connection returns 404 before contacting the service", async (t) => {
+  const { post } = pilot();
+  const methods = server(t, []);
+  const saved = await post("/connections", {
+    op: "save",
+    provider: "trip",
+    kind: "mcp",
+  });
+  const id = saved.items[0].id;
+  await post("/connections", { op: "delete", id });
+  const count = methods.length;
+  const missing = await post("/connections", { op: "check", id }, 0, 404);
+  assert.match(missing.error, /연결을 찾을 수 없어요/);
+  assert.equal(methods.length, count);
+});

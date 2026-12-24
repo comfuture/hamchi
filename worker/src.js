@@ -243,6 +243,7 @@ export default {
           await vault.save(...args);
         } else if (body.op === "check") {
           const item = await vault.read(body.id);
+          if (!item) return reply({ error: "연결을 찾을 수 없어요." }, 404);
           const status = await connectionStatus(item);
           if (status.reads)
             await vault.rememberReads(body.id, item.updated, status.reads);

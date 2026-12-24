@@ -8,7 +8,12 @@ const { AgentJob } = await import("../jobs.js");
 function storage() {
   const rows = new Map();
   const store = {
-    get: (k) => rows.get(k),
+    get: (k) =>
+      Array.isArray(k)
+        ? new Map(
+            k.filter((key) => rows.has(key)).map((key) => [key, rows.get(key)]),
+          )
+        : rows.get(k),
     put: (k, v) => rows.set(k, v),
     delete: (k) => rows.delete(k),
     list: ({ prefix, start = "", end = "~" }) =>
@@ -111,10 +116,10 @@ export function pilot(identifier = "https://shop.example") {
     lookups.push(url);
     return get(env, url);
   }, identifier);
-  async function post(path, body, index = 0) {
+  async function post(path, body, index = 0, expectedStatus = 200) {
     const request = devices[index].request(path, 0, JSON.stringify(body));
     const res = await worker.fetch(request, env);
-    assert.equal(res.status, 200, path);
+    assert.equal(res.status, expectedStatus, path);
     const data = await res.json();
     assert.doesNotMatch(
       JSON.stringify(data),

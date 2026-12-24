@@ -125,15 +125,18 @@ export class Registry {
       "SELECT id,kind,label,provider,updated,auth_method AS method,endpoint,credential_ref IS NOT NULL AS protected FROM connectors WHERE owner=? ORDER BY updated DESC",
     ).all();
     if (forTasks) {
-      await Promise.all(
-        results
-          .slice(0, 40)
-          .filter((row) => row.kind === "mcp" && !row.provider)
-          .map(async (row) => {
-            const hints = await this.storage.get("reads:" + row.id);
-            if (hints?.updated === row.updated) row.reads = hints.reads;
-          }),
-      );
+      const rows = results
+        .slice(0, 40)
+        .filter((row) => row.kind === "mcp" && !row.provider);
+      if (rows.length) {
+        const hints = await this.storage.get(
+          rows.map((row) => "reads:" + row.id),
+        );
+        for (const row of rows) {
+          const hint = hints.get("reads:" + row.id);
+          if (hint?.updated === row.updated) row.reads = hint.reads;
+        }
+      }
     }
     return results.map((row) => ({
       ...row,
