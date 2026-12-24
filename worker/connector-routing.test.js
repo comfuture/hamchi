@@ -12,7 +12,7 @@ import { database } from "./test-d1.js";
 import { pilot, pilotModel } from "./pilot/harness.js";
 import { trip } from "./providers.js";
 import { tripSearch } from "./trip.js";
-import { soul } from "./soul.js";
+import { agentInstructions } from "./soul.js";
 
 function setup(rows, ...responses) {
   const calls = [];
@@ -95,7 +95,7 @@ test("a connected API and an approved skill route together without a mention, an
   assert.match(calls[0][1].content, /issues/);
   const first = { message, binding, skill };
   const action = await planConnector(env, [first]);
-  assert.ok(calls[1][0].content.includes(soul));
+  assert.ok(calls[1][0].content.includes(agentInstructions));
   assert.match(calls[1][1].content, /Group issues/);
   assert.equal(action.approval, false);
   t.mock.method(globalThis, "fetch", async (url, opts) => {
