@@ -220,6 +220,7 @@ class _ConnectorsState extends State<Connectors> {
   String filter = '전체';
   String query = '';
   bool failed = false;
+  String? connecting;
   @override
   void initState() {
     super.initState();
@@ -259,7 +260,7 @@ class _ConnectorsState extends State<Connectors> {
         'id': item['id'],
       });
       if (mounted) {
-        toast(context, r['ok'] ? '서비스가 정상 응답했어요.' : '주소와 토큰을 확인해 주세요.');
+        toast(context, r['ok'] ? _searchStatus(r) : '주소와 토큰을 확인해 주세요.');
       }
     } catch (_) {
       if (mounted) toast(context, '연결을 확인하지 못했어요.');
@@ -289,7 +290,13 @@ class _ConnectorsState extends State<Connectors> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(poppy ? '저장한 기업을 삭제할까요?' : '${item['label']} 연결을 삭제할까요?'),
-        content: Text(poppy ? item['domain'] : 'Cloud Vault에 저장한 인증 정보도 삭제돼요.'),
+        content: Text(
+          poppy
+              ? item['domain']
+              : item['protected'] == false
+              ? '이 연결을 작업에 사용하지 않게 돼요.'
+              : 'Cloud Vault에 저장한 인증 정보도 삭제돼요.',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
@@ -357,7 +364,15 @@ class _ConnectorsState extends State<Connectors> {
   }
 
   Future<void> details(Json p) async {
-    if (await showProviderForm(context, widget.api, p) && mounted) await load();
+    if (connecting != null) return;
+    if (p['mcp'] != null) setState(() => connecting = p['id']);
+    try {
+      if (await showProviderForm(context, widget.api, p) && mounted) {
+        await load();
+      }
+    } finally {
+      if (mounted) setState(() => connecting = null);
+    }
   }
 
   Widget brand(Json p) {
@@ -398,7 +413,10 @@ class _ConnectorsState extends State<Connectors> {
   bool matches(String value) => value.toLowerCase().contains(query);
   @override
   Widget build(BuildContext context) {
+    final presets = {for (final p in catalog) p['id']: p};
+    final linked = {for (final r in rows ?? <Json>[]) r['provider']};
     final services = catalog
+        .where((p) => p['mcp'] == null || !linked.contains(p['id']))
         .where(
           (p) =>
               (filter == '전체' || p['category'] == filter) &&
@@ -410,12 +428,15 @@ class _ConnectorsState extends State<Connectors> {
           (c) => matches("${c['name']} ${c['domain']} ${c['source']} poppy"),
         )
         .toList();
-    final connected = [...rows ?? [], ...skills]
-        .cast<Json>()
-        .where(
-          (r) => matches("${r['label'] ?? r['name']} ${r['origin'] ?? ''}"),
-        )
-        .toList();
+    final connected = [...rows ?? [], ...skills].cast<Json>().where((r) {
+      final provider = presets[r['provider']];
+      return (filter == '전체' ||
+              filter == '연결됨' ||
+              provider?['category'] == filter) &&
+          matches(
+            "${r['label'] ?? r['name']} ${r['origin'] ?? ''} ${provider?['detail'] ?? ''}",
+          );
+    }).toList();
     return Scaffold(
       appBar: AppBar(
         title: const Text('커넥터'),
@@ -479,10 +500,19 @@ class _ConnectorsState extends State<Connectors> {
               else if (rows == null)
                 const Center(child: CircularProgressIndicator())
               else ...[
-                if ((filter == '전체' || filter == '연결됨') &&
-                    connected.isNotEmpty) ...[
+                if (connected.isNotEmpty) ...[
                   const SizedBox(height: 20),
                   Text('연결됨  ${connected.length}', style: bold),
+                  if (connected.any(
+                    (r) => r['kind'] != null && r['identifierOnly'] != true,
+                  ))
+                    const Padding(
+                      padding: EdgeInsets.only(top: 6),
+                      child: Text(
+                        '관련된 조회를 요청하면 햄치가 연결된 서비스를 찾아 사용해요.',
+                        style: TextStyle(color: muted, fontSize: 13),
+                      ),
+                    ),
                   for (final item in connected)
                     if (item['name'] != null)
                       ListTile(
@@ -506,7 +536,11 @@ class _ConnectorsState extends State<Connectors> {
                         ),
                         title: Text(item['label']),
                         subtitle: Text(
-                          '${labels[item['kind']]} · ${Uri.parse(item['origin']).host}',
+                          item['identifierOnly'] == true
+                              ? '직접 인증 필요'
+                              : item['provider'] == 'trip'
+                              ? 'MCP · 눌러서 검색 가능 여부 확인'
+                              : '${labels[item['kind']]} · ${Uri.parse(item['origin']).host}',
                         ),
                         trailing: IconButton(
                           onPressed: () => remove(item),
@@ -536,11 +570,24 @@ class _ConnectorsState extends State<Connectors> {
                         p['detail'],
                         style: const TextStyle(color: muted, fontSize: 13),
                       ),
-                      trailing: const Icon(Icons.chevron_right, color: muted),
-                      onTap: () => details(p),
+                      trailing: connecting == p['id']
+                          ? const SizedBox.square(
+                              dimension: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : p['mcp'] != null
+                          ? const Text(
+                              '연결',
+                              style: TextStyle(
+                                color: lilac,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            )
+                          : const Icon(Icons.chevron_right, color: muted),
+                      onTap: connecting == null ? () => details(p) : null,
                     ),
-                ] else if ((filter != '전체' && filter != '연결됨') ||
-                    (connected.isEmpty && saved.isEmpty))
+                ] else if (connected.isEmpty &&
+                    (saved.isEmpty || (filter != '전체' && filter != '연결됨')))
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 36),
                     child: Center(

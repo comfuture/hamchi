@@ -3,6 +3,12 @@
   "version": "1.0.0",
   "description": "",
   "main": "src.js",
+  "imports": {
+    "#agent-documents": {
+      "workerd": "./agent-documents.worker.js",
+      "default": "./agent-documents.node.js"
+    }
+  },
   "scripts": {
     "test": "node --test",
     "prepare:shell": "node prepare-shell.mjs",

@@ -1,10 +1,32 @@
 part of 'connections.dart';
 
+String _searchStatus(Json result) {
+  final searches = result['searches'] as List?;
+  if (searches == null) return '서비스가 정상 응답했어요.';
+  return searches.isEmpty
+      ? '연결됐어요. 지금은 Trip.com 검색이 일시 중단된 상태예요.'
+      : '연결됐어요. ${searches.join(' · ')} 검색을 사용할 수 있어요.';
+}
+
 Future<bool> showProviderForm(
   BuildContext context,
   Api api,
   Json provider,
 ) async {
+  if (provider['mcp'] != null) {
+    try {
+      final result = await api.post('/connections', {
+        'op': 'save',
+        'provider': provider['id'],
+        'kind': 'mcp',
+      });
+      if (context.mounted) toast(context, _searchStatus(result));
+      return true;
+    } catch (_) {
+      if (context.mounted) toast(context, '서비스에 연결하지 못했어요. 잠시 후 다시 시도해 주세요.');
+      return false;
+    }
+  }
   final result = await showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,

@@ -25,7 +25,7 @@ typedef _Target = ({
 class _SuggestionsState extends State<MentionSuggestions> {
   final entries = <_Target>[];
   DateTime? fetched;
-  bool loading = false, offline = false;
+  bool loading = false, offline = false, connecting = false;
   TextEditingValue? dismissed;
   Timer? timer;
   @override
@@ -110,8 +110,15 @@ class _SuggestionsState extends State<MentionSuggestions> {
     final value = widget.input.value;
     final start = m.end - m[2]!.length - m[1]!.length;
     if (setup && target.setup != null) {
-      widget.focus.unfocus();
-      final ok = await showProviderForm(context, widget.api, target.setup!);
+      if (connecting) return;
+      connecting = true;
+      final bool ok;
+      try {
+        widget.focus.unfocus();
+        ok = await showProviderForm(context, widget.api, target.setup!);
+      } finally {
+        connecting = false;
+      }
       if (!mounted) return;
       widget.focus.requestFocus();
       if (!ok || value.text != widget.input.text) return;
@@ -329,7 +336,9 @@ Future<List<_Target>> _loadTargets(Api api) async {
     if (p != null) connected.add(p['id']);
     entries.add((
       name: name,
-      key: "$name ${row['provider'] ?? ''}".toLowerCase(),
+      key:
+          "$name ${row['provider'] ?? ''} ${p?['mcp'] != null ? p!['detail'] : ''}"
+              .toLowerCase(),
       description: "연결됨 · ${labels[row['kind']]}",
       skill: false,
       setup: null,
@@ -337,12 +346,15 @@ Future<List<_Target>> _loadTargets(Api api) async {
   }
   for (final p in providers.values) {
     if (connected.contains(p['id']) ||
-        (p['methods'] as List).isEmpty && p['endpoint'] == null) {
+        (p['methods'] as List).isEmpty &&
+            p['endpoint'] == null &&
+            p['mcp'] == null) {
       continue;
     }
     entries.add((
       name: p['label'] as String,
-      key: "${p['label']} ${p['id']}".toLowerCase(),
+      key: "${p['label']} ${p['id']} ${p['mcp'] != null ? p['detail'] : ''}"
+          .toLowerCase(),
       description: '커넥터 연결',
       skill: false,
       setup: p,

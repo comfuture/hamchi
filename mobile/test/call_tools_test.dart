@@ -19,7 +19,12 @@ class _Api implements Api {
   Future<Json> post(String path, Json body) async {
     requests.add(body);
     if (path == '/chat') return {'text': '검색 결과'};
-    if (body['op'] == 'start') return {'job': 'example'};
+    if (body['op'] == 'start') {
+      if (body['messages'].single['content'] == '여러 계정') {
+        return {'mode': 'answer', 'text': '사용할 연결을 골라 주세요.'};
+      }
+      return {'job': 'example'};
+    }
     return {'items': []};
   }
 
@@ -109,6 +114,11 @@ void main() {
       await tools.execute('start_task', {'goal': '세 가지 비교'});
       expect(calls, ['example']);
       expect(api.requests[1]['messages'].single['content'], '세 가지 비교');
+      expect(
+        (await tools.execute('start_task', {'goal': '여러 계정'}))['text'],
+        '사용할 연결을 골라 주세요.',
+      );
+      expect(calls, ['example']);
       final remote = tools.browser = Remote(api)
         ..url = 'https://www.naver.com/'
         ..status = '연결됨';

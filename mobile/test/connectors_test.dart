@@ -5,13 +5,42 @@ import 'package:hamchi/connections.dart';
 
 class _Api extends Fake implements Api {
   final calls = <Json>[];
+  bool trip = false;
   @override
   Future<Json> post(String path, Json body) async {
     expect(path, '/connections');
     calls.add(body);
+    if (body['provider'] == 'trip') trip = true;
+    if (body['op'] == 'delete') trip = false;
+    if (body['op'] == 'check') {
+      return {
+        'ok': true,
+        'searches': ['숙소'],
+      };
+    }
     return {
-      'items': [],
+      'searches': [],
+      'items': [
+        if (trip)
+          {
+            'id': 'saved',
+            'provider': 'trip',
+            'kind': 'mcp',
+            'label': 'Trip.com',
+            'origin': 'https://ext-agent-api.trip.com',
+            'protected': false,
+          },
+      ],
       'providers': [
+        {
+          'id': 'trip',
+          'category': '여행',
+          'label': 'Trip.com',
+          'methods': [],
+          'web': 'https://www.trip.com/',
+          'mcp': 'https://ext-agent-api.trip.com/mcp',
+          'detail': '트립닷컴 항공편·숙소·기차·렌터카 검색',
+        },
         {
           'id': 'naver',
           'methods': [
@@ -52,6 +81,41 @@ class _Api extends Fake implements Api {
 }
 
 void main() {
+  testWidgets(
+    'one tap saves Trip.com without credentials and distinguishes service availability',
+    (tester) async {
+      final api = _Api();
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Connectors(api, (_) async => fail('unexpected browser')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('여행'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('연결'));
+      await tester.pumpAndSettle();
+      expect(api.calls[1], {'op': 'save', 'provider': 'trip', 'kind': 'mcp'});
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(find.textContaining('일시 중단'), findsOneWidget);
+      expect(find.text('Trip.com'), findsOneWidget);
+      expect(find.textContaining('연결됨  1'), findsOneWidget);
+      await tester.tap(find.text('Trip.com'));
+      await tester.pumpAndSettle();
+      expect(api.calls.last, {'op': 'check', 'id': 'saved'});
+      expect(find.textContaining('숙소 검색을 사용할'), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.delete_outline));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('삭제'));
+      await tester.pumpAndSettle();
+      expect(api.calls.last, {'op': 'delete', 'id': 'saved'});
+      expect(find.text('연결'), findsOneWidget);
+    },
+  );
+
   testWidgets(
     'selecting a provider goes directly to a Vault form, never a browser',
     (tester) async {

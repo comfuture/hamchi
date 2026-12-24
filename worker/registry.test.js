@@ -100,3 +100,49 @@ test("passwordless identifiers are sealed and not offered for password submissio
   );
   assert.equal((await registry.read(id)).value.secret, undefined);
 });
+
+test("task catalogs batch custom MCP hints and ignore stale or missing entries", async () => {
+  const data = new Map(),
+    batches = [];
+  const registry = new Registry(database(), "owner", {
+    put: (key, value) => data.set(key, value),
+    delete: (key) => data.delete(key),
+    get: (keys) => {
+      batches.push(keys);
+      return new Map(
+        keys.filter((key) => data.has(key)).map((key) => [key, data.get(key)]),
+      );
+    },
+  });
+  const origin = "https://example.org";
+  for (const label of ["current", "stale", "missing", "preset"]) {
+    await registry.upsert(label, {
+      kind: "mcp",
+      label,
+      origin,
+      value: {
+        endpoint: origin + "/mcp",
+        provider: label === "preset" ? "trip" : null,
+      },
+    });
+  }
+  await registry.rememberReads(
+    "current",
+    (await registry.row("current")).updated,
+    ["get_weather"],
+  );
+  await registry.rememberReads("stale", 0, ["get_old"]);
+  await registry.list();
+  assert.deepEqual(batches, []);
+  const rows = await registry.list(true);
+  assert.equal(batches.length, 1);
+  assert.deepEqual(batches[0].sort(), [
+    "reads:current",
+    "reads:missing",
+    "reads:stale",
+  ]);
+  assert.deepEqual(
+    rows.filter((row) => row.reads).map((row) => [row.id, row.reads]),
+    [["current", ["get_weather"]]],
+  );
+});

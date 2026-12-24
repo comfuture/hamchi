@@ -77,10 +77,17 @@ export class Vault extends DurableObject {
       () => this.key(),
     ));
   }
-  async catalog() {
+  async rememberReads(id, updated, reads) {
+    return this.registry.run(async () => {
+      const row = await this.registry.row(id);
+      if (row?.kind === "mcp" && row.updated === updated)
+        await this.registry.rememberReads(id, updated, reads);
+    });
+  }
+  async catalog(forTasks = false) {
     return this.registry.run(async () => {
       await this.registry.migrate();
-      return this.registry.list();
+      return this.registry.list(forTasks);
     });
   }
   async save(kind, origin, label, value) {
@@ -91,7 +98,12 @@ export class Vault extends DurableObject {
       new URL(origin).origin !== origin
     )
       throw Error("origin");
-    const id = await itemId(kind, origin, name);
+    // A built-in MCP must not replace a custom endpoint with the same label.
+    const id = await itemId(
+      kind === "mcp" && value.provider ? "preset:mcp" : kind,
+      origin,
+      name,
+    );
     if (kinds.includes(kind))
       return this.registry.run(async () => {
         await this.registry.migrate();

@@ -1,4 +1,6 @@
 import { test } from "node:test";
+import { readFileSync } from "node:fs";
+import { agentInstructions } from "./soul.js";
 import assert from "node:assert/strict";
 import { chat, voice, extractMemory, search, taskSearch } from "./ai.js";
 function mockModel(answer, deepseek) {
@@ -107,6 +109,45 @@ function liveEnv(sessions) {
     },
   };
 }
+test("Hamchi loads both Markdown documents before conversation preferences and Live delegation", async () => {
+  const agents = readFileSync(
+    new URL("../AGENTS.md", import.meta.url),
+    "utf8",
+  ).trim();
+  const soul = readFileSync(
+    new URL("../SOUL.md", import.meta.url),
+    "utf8",
+  ).trim();
+  assert.match(agents, /SOUL\.md/);
+  assert.ok(soul.length > 0);
+  const expected = agents + "\n\n" + soul + "\n";
+  assert.equal(agentInstructions, expected);
+  const sessions = [];
+  await voice(liveEnv(sessions), {
+    ...offer,
+    tools: "agent-v1",
+    instructions: "짧게",
+  });
+  const prompts = [
+    sessions[0].instructions,
+    sessions[0].delegation.responses.instructions,
+  ];
+  const env = mockModel(({ input }) => {
+    prompts.push(input[0].content);
+    return message(JSON.stringify({ steps: [], answer: "안녕하세요." }));
+  });
+  await chat(env, {
+    agent: true,
+    messages: [{ role: "user", content: "안녕하세요" }],
+    instructions: "짧게",
+  });
+  assert.equal(prompts.length, 3);
+  for (const prompt of prompts) {
+    assert.ok(prompt.startsWith(expected));
+    assert.ok(prompt.slice(expected.length).includes("짧게"));
+  }
+});
+
 test("Live accepts signed SDP only and returns just the answer", async () => {
   const sessions = [];
   const env = liveEnv(sessions);
@@ -136,6 +177,7 @@ test("web research returns distinct sources without launching a browser", async 
           },
         ],
       };
+    assert.ok(req.instructions.startsWith(agentInstructions));
     assert.equal(req.tools[0].type, "web_search");
     assert.equal(req.max_tool_calls, 1);
     assert.equal(req.tools[0].search_context_size, "low");
@@ -284,6 +326,7 @@ test("DeepSeek receives public terms only and citations can only select returned
   const env = mockModel(
     (req) => {
       summaries++;
+      assert.ok(req.input[0].content.startsWith(agentInstructions));
       assert.equal(req.tools, undefined);
       const input = JSON.parse(req.input[1].content);
       assert.equal(input.pages.length, 1);

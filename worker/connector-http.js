@@ -141,7 +141,7 @@ export async function mcp(item, operation, transport = fetch, policy) {
     if (!supported.includes(init.protocolVersion)) throw Error("protocol");
     version = init.protocolVersion;
     await send("notifications/initialized", {}, true);
-    const tools = [];
+    let tools = [];
     let cursor;
     for (let i = 0; i < 4; i++) {
       const result = await send("tools/list", cursor ? { cursor } : {});
@@ -161,6 +161,14 @@ export async function mcp(item, operation, transport = fetch, policy) {
     }
     if (policy && cursor) throw Error("unknown tool");
     const cleanResult = (v) => clean(v, [...secretsOf(item), session]);
+    if (policy?.select) {
+      tools = tools.filter(
+        (t) =>
+          policy.select(t) &&
+          tools.filter((v) => v.name === t.name).length === 1,
+      );
+      if (!tools.length && !operation) return { menu: [], output: "[]" };
+    }
     if (!operation) {
       if (!tools.length) throw Error("empty list");
       const menu = [];
@@ -201,6 +209,11 @@ export async function mcp(item, operation, transport = fetch, policy) {
       failed: !!result.isError,
       output: cleanResult(content ?? "텍스트 결과 없음").slice(0, 10000),
     };
+  } catch (error) {
+    // Custom MCP registration only required a handshake before discovery
+    // was added. An unavailable menu must not invalidate that handshake.
+    if (version && !operation && policy?.optionalMenu) return { menu: [] };
+    throw error;
   } finally {
     if (session && version)
       try {

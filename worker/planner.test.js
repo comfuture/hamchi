@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chat, routePlan } from "./ai.js";
 import { decide } from "./planner.js";
+import { agentInstructions } from "./soul.js";
 const model = (content, inspect = () => {}) => ({
   AI: {
     gateway: () => ({
@@ -105,6 +106,7 @@ test("task planner knows networked Python capabilities and per-command isolation
     [{ message: "계산해 줘" }],
     false,
   );
+  assert.ok(prompt.startsWith(agentInstructions));
   assert.match(prompt, /python3 -c/);
   assert.match(prompt, /uv run --no-project --with/);
   assert.match(prompt, /공개 웹 HTTP·HTTPS/);

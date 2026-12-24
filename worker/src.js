@@ -1,14 +1,14 @@
 import { poppyTargets } from "./poppy-jobs.js";
 import { callbackPath, poppyIdentity } from "./poppy-identity.js";
 import { handleCallback } from "./poppy-callback.js";
-import { resolveConnector, mentionTargets } from "./connector-task.js";
+import { routeTask, mentionTargets } from "./connector-task.js";
 import { SkillLibrary } from "./skills.js";
-import { routeSkill, selectSkill } from "./skill-chat.js";
+import { selectSkill } from "./skill-chat.js";
 import { providers } from "./providers.js";
 import { streamChat } from "./chat-stream.js";
 import { enroll } from "./integrity.js";
 import { registerDevice } from "./fcm.js";
-import { connection, checkConnection, kinds } from "./connections.js";
+import { connection, connectionStatus, kinds } from "./connections.js";
 import { browse } from "./browser.js";
 import { chat, voice, extractMemory } from "./ai.js";
 import { authenticate, bodyLimit } from "./device.js";
@@ -30,42 +30,26 @@ const limits = {
   "/memory": 48,
   "/messaging": 120,
 };
-async function connectorRequest(env, access, body) {
-  const text = body.messages?.at(-1)?.content;
-  if (
-    typeof text !== "string" ||
-    !/(?:^|\s)@/.test(text) ||
-    body.observation ||
-    body.tool
-  )
+async function routeRequest(env, access, body) {
+  if (body.observation) {
+    if (body.skillName)
+      body.skill = await selectSkill(
+        new SkillLibrary(env.REGISTRY, access.owner),
+        body.skillName,
+      );
     return null;
-  const skills = await new SkillLibrary(env.REGISTRY, access.owner).list();
-  const names = skills
-    .filter((s) => s.enabled || s.connector)
-    .map((s) => s.name);
-  const companies = /(?:^|\s)@poppy:/iu.test(text)
-    ? await poppyTargets(env, access.owner)
-    : [];
-  const { binding, reply } = await resolveConnector(
-    access.vault,
+  }
+  const route = await routeTask(
+    env,
+    access,
     body,
-    names,
-    companies,
+    await poppyTargets(env, access.owner),
   );
-  if (reply) return reply;
-  if (!binding) return null;
-  const explicit = names.find(
-    (name) =>
-      text.split(/\s+/).includes("@" + name) ||
-      text.startsWith("/" + name + " "),
-  );
-  if (explicit)
-    body.skill = await selectSkill(
-      new SkillLibrary(env.REGISTRY, access.owner),
-      explicit,
-    );
-  const result = await startJob(env, access, body, null, binding);
-  if (explicit) result.skillName = explicit;
+  if (route.reply) return route.reply;
+  body.skill = route.selected;
+  if (!route.binding) return null;
+  const result = await startJob(env, access, body, route.goal, route.binding);
+  if (body.skill) result.skillName = body.skill.name;
   return result;
 }
 export default {
@@ -167,10 +151,8 @@ export default {
       if (path === "/tasks") {
         delete body.skill;
         if (body.op === "start") {
-          const connected = await connectorRequest(env, access, body);
+          const connected = await routeRequest(env, access, body);
           if (connected) return reply(connected);
-          const { selected } = await routeSkill(env, access.owner, body);
-          if (selected) body.skill = selected;
         }
         const data = await jobRequest(env, access, body);
         return data ? reply(data) : reply({}, 404);
@@ -181,19 +163,8 @@ export default {
           // Photo turns are private model input and never start connector or skill work.
           if (body.photo !== undefined) return chat(env, body, emit);
           if (body.agent === true && !body.tool) {
-            const connected = await connectorRequest(env, access, body);
+            const connected = await routeRequest(env, access, body);
             if (connected) return connected;
-            const route =
-              body.observation && body.skillName
-                ? {
-                    selected: await selectSkill(
-                      new SkillLibrary(env.REGISTRY, access.owner),
-                      body.skillName,
-                    ),
-                  }
-                : await routeSkill(env, access.owner, body);
-            if (route.reply) return route.reply;
-            body.skill = route.selected;
           }
           const r = await chat(env, body, emit);
           const result =
@@ -256,25 +227,33 @@ export default {
               .map(({ name }) => ({ name })),
           });
         }
+        let status;
         if (body.op === "save") {
           const args = connection(body);
           const [kind, origin, , value] = args;
           if (
             (body.provider || body.anonymous || body.verify) &&
-            kind !== "login" &&
-            !(await checkConnection({ kind, origin, value }))
-          )
-            return reply({ error: "인증 또는 연결 확인에 실패했어요." }, 422);
+            kind !== "login"
+          ) {
+            status = await connectionStatus({ kind, origin, value });
+            if (status.reads) value.reads = status.reads;
+            if (!status.ok)
+              return reply({ error: "인증 또는 연결 확인에 실패했어요." }, 422);
+          }
           await vault.save(...args);
-        } else if (body.op === "check")
-          return reply({
-            ok: await checkConnection(await vault.read(body.id)),
-          });
-        else if (body.op === "delete") {
+        } else if (body.op === "check") {
+          const item = await vault.read(body.id);
+          if (!item) return reply({ error: "연결을 찾을 수 없어요." }, 404);
+          const status = await connectionStatus(item);
+          if (status.reads)
+            await vault.rememberReads(body.id, item.updated, status.reads);
+          return reply(status);
+        } else if (body.op === "delete") {
           const record = await vault.read(body.id);
           if (kinds.includes(record?.kind)) await vault.remove(body.id);
         } else if (body.op !== "list") return reply({}, 400);
         return reply({
+          ...status,
           items: await vault.catalog(),
           companies: await vault.poppyConnections(access.owner, { op: "list" }),
           providers,

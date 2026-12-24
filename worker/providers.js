@@ -237,3 +237,16 @@ export const providers = web.map(
     ...(endpoint ? { token, endpoint, help } : {}),
   }),
 );
+
+// Public MCP presets have no login form or token endpoint.
+export const trip = {
+  id: "trip",
+  label: "Trip.com",
+  category: "여행",
+  web: "https://www.trip.com/",
+  detail: "트립닷컴 항공편·숙소·기차·렌터카 검색",
+  note: "앱을 업데이트하면 로그인 없이 연결할 수 있어요.",
+  methods: [],
+  mcp: "https://ext-agent-api.trip.com/mcp",
+};
+providers.push(trip);

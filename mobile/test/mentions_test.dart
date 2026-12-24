@@ -5,10 +5,12 @@ import 'package:hamchi/mentions.dart';
 
 class _Api extends Fake implements Api {
   final calls = <Json>[];
+  bool failSave = false;
   @override
   Future<Json> post(String path, Json data) async {
     expect(path, '/connections');
     calls.add(data);
+    if (failSave && data['op'] == 'save') throw StateError('offline');
     return {
       'companies': [
         {
@@ -31,6 +33,13 @@ class _Api extends Fake implements Api {
         {'name': 'travel-summary'},
       ],
       'providers': [
+        {
+          'id': 'trip',
+          'label': 'Trip.com',
+          'detail': '트립닷컴',
+          'methods': [],
+          'mcp': 'https://ext-agent-api.trip.com/mcp',
+        },
         {'id': 'naver', 'label': '네이버', 'methods': []},
         {
           'id': 'korail',
@@ -51,6 +60,39 @@ class _Api extends Fake implements Api {
 }
 
 void main() {
+  testWidgets('Trip.com connects inline without a token prompt', (t) async {
+    final api = _Api(), text = TextEditingController(), focus = FocusNode();
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              MentionSuggestions(api, text, focus),
+              TextField(controller: text, focusNode: focus),
+            ],
+          ),
+        ),
+      ),
+    );
+    await t.enterText(find.byType(TextField), '@트립');
+    await t.pump(const Duration(milliseconds: 200));
+    await t.pumpAndSettle();
+    api.failSave = true;
+    await t.tap(find.text('연결'));
+    await t.pumpAndSettle();
+    expect(text.text, '@트립');
+    expect(find.textContaining('서비스에 연결하지 못했어요'), findsOneWidget);
+    api.failSave = false;
+    await t.tap(find.text('연결'));
+    await t.pumpAndSettle();
+    expect(api.calls.where((call) => call['op'] == 'save'), hasLength(2));
+    expect(api.calls.last, {'op': 'save', 'provider': 'trip', 'kind': 'mcp'});
+    expect(text.text, '@Trip.com ');
+    expect(find.byType(BottomSheet), findsNothing);
+    await t.pumpWidget(const SizedBox());
+    text.dispose();
+    focus.dispose();
+  });
   testWidgets(
     'inline mentions replace only the active token, keep focus and never upload drafts',
     (t) async {
