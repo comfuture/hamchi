@@ -218,7 +218,7 @@ export class AgentJob extends WorkflowEntrypoint {
                 ? "approval"
                 : log.entries[n]?.tool;
             const a = log.entries[0].binding
-              ? await planConnector(this.env, log.entries)
+              ? await planConnector(this.env, log.entries, i === maxSteps)
               : await decide(this.env, log.entries, i === maxSteps);
             const done = a.tool === "finish";
             await vault().taskEvent(

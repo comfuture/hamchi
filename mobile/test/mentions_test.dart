@@ -31,6 +31,13 @@ class _Api extends Fake implements Api {
         {'name': 'travel-summary'},
       ],
       'providers': [
+        {
+          'id': 'trip',
+          'label': 'Trip.com',
+          'detail': '트립닷컴',
+          'methods': [],
+          'mcp': 'https://ext-agent-api.trip.com/mcp',
+        },
         {'id': 'naver', 'label': '네이버', 'methods': []},
         {
           'id': 'korail',
@@ -51,6 +58,32 @@ class _Api extends Fake implements Api {
 }
 
 void main() {
+  testWidgets('Trip.com connects inline without a token prompt', (t) async {
+    final api = _Api(), text = TextEditingController(), focus = FocusNode();
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              MentionSuggestions(api, text, focus),
+              TextField(controller: text, focusNode: focus),
+            ],
+          ),
+        ),
+      ),
+    );
+    await t.enterText(find.byType(TextField), '@트립');
+    await t.pump(const Duration(milliseconds: 200));
+    await t.pumpAndSettle();
+    await t.tap(find.text('연결'));
+    await t.pumpAndSettle();
+    expect(api.calls.last, {'op': 'save', 'provider': 'trip', 'kind': 'mcp'});
+    expect(text.text, '@Trip.com ');
+    expect(find.byType(BottomSheet), findsNothing);
+    await t.pumpWidget(const SizedBox());
+    text.dispose();
+    focus.dispose();
+  });
   testWidgets(
     'inline mentions replace only the active token, keep focus and never upload drafts',
     (t) async {

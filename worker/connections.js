@@ -1,4 +1,6 @@
-import { providers } from "./providers.js";
+import { mcp, safeRead } from "./connector-http.js";
+import { tripStatus } from "./trip.js";
+import { providers, trip } from "./providers.js";
 // An anonymous API or MCP must be added explicitly and pass verification.
 
 export const kinds = ["login", "api", "mcp"];
@@ -6,6 +8,25 @@ export function connection(body) {
   const { kind, label, endpoint, username, secret } = body;
   const provider =
     body.provider && providers.find((p) => p.id === body.provider);
+  if (provider?.mcp) {
+    if (
+      kind !== "mcp" ||
+      (endpoint !== undefined && endpoint !== provider.mcp) ||
+      (label !== undefined && label !== provider.label) ||
+      secret !== undefined ||
+      username !== undefined
+    )
+      throw Error("invalid MCP preset");
+    return [
+      kind,
+      new URL(provider.mcp).origin,
+      provider.label,
+      {
+        endpoint: provider.mcp,
+        provider: provider.id,
+      },
+    ];
+  }
   if (body.provider && kind === "login") {
     const method = provider?.methods.find((m) => m.id === body.method);
     if (
@@ -155,4 +176,21 @@ export async function checkConnection(item) {
   } finally {
     await reader.cancel();
   }
+}
+
+export async function connectionStatus(item) {
+  if (item?.value?.provider === trip.id)
+    return { ok: true, searches: await tripStatus(item) };
+  if (item?.kind === "mcp") {
+    const { menu } = await mcp(item, null, fetch, { optionalMenu: true });
+    return { ok: true, reads: readNames(menu) };
+  }
+  return { ok: await checkConnection(item) };
+}
+
+export function readNames(menu) {
+  return menu
+    .filter((t) => safeRead(t) && /^[\w.-]{1,64}$/.test(t.name))
+    .slice(0, 12)
+    .map((t) => t.name);
 }

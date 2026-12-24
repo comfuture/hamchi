@@ -109,6 +109,7 @@ class CallTools extends ChangeNotifier {
             {'role': 'user', 'content': request},
           ],
         });
+        if (response['text'] case final String text) return {'text': text};
         final id = response['job'] as String;
         onJob(id);
         job = id;

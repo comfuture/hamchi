@@ -97,6 +97,7 @@ export class Registry {
     }
     // Retain ciphertext until D1 acknowledges its replacement, including on
     // ambiguous network errors. Reconcile unused references on the next write.
+    const updated = Math.max(Date.now(), (previous?.updated ?? 0) + 1);
     await this.sql(
       "INSERT OR REPLACE INTO connectors(owner,id,kind,label,endpoint,provider,auth_method,credential_ref,updated) VALUES (?,?,?,?,?,?,?,?,?)",
       id,
@@ -106,17 +107,34 @@ export class Registry {
       provider ?? null,
       method ?? null,
       ref,
-      Date.now(),
+      updated,
     ).run();
+    if (kind === "mcp" && value.reads)
+      await this.rememberReads(id, updated, value.reads);
     if (previous?.credential_ref)
       await this.storage.delete(previous.credential_ref);
     await this.storage.delete("registry:pending");
     return id;
   }
-  async list() {
+  // Hints for selection only. A call always discovers the live schema again.
+  async rememberReads(id, updated, reads) {
+    await this.storage.put("reads:" + id, { updated, reads });
+  }
+  async list(forTasks = false) {
     const { results } = await this.sql(
       "SELECT id,kind,label,provider,updated,auth_method AS method,endpoint,credential_ref IS NOT NULL AS protected FROM connectors WHERE owner=? ORDER BY updated DESC",
     ).all();
+    if (forTasks) {
+      await Promise.all(
+        results
+          .slice(0, 40)
+          .filter((row) => row.kind === "mcp" && !row.provider)
+          .map(async (row) => {
+            const hints = await this.storage.get("reads:" + row.id);
+            if (hints?.updated === row.updated) row.reads = hints.reads;
+          }),
+      );
+    }
     return results.map((row) => ({
       ...row,
       origin: new URL(row.endpoint).origin,
@@ -152,6 +170,7 @@ export class Registry {
     });
     await this.sql("DELETE FROM connectors WHERE owner=? AND id=?", id).run();
     if (row.credential_ref) await this.storage.delete(row.credential_ref);
+    if (row.kind === "mcp") await this.storage.delete("reads:" + id);
     await this.storage.delete("registry:pending");
     return true;
   }
