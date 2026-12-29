@@ -1,0 +1,10 @@
+{
+  "name": "hamchi-fixed-code-worker-fixture",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "quickjs-emscripten-core": "0.32.0",
+    "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
+    "sucrase": "3.35.1"
+  }
+}
