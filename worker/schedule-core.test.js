@@ -109,3 +109,25 @@ test("malformed chat envelopes and schedules fail closed before mutation", () =>
     assert.throws(() => validateSpec(result, now));
   }
 });
+
+test("weekly DST gap skips a week without losing the surrounding runs", () => {
+  const first = Date.parse("2027-03-07T07:30:00Z");
+  const spec = validateSpec(
+    {
+      ...base,
+      zone: "America/New_York",
+      repeat: "weekly",
+      days: [0],
+      hour: 2,
+      minute: 30,
+      at: first,
+    },
+    now,
+  );
+  assert.equal(nextOccurrence(spec, first), Date.parse("2027-03-21T06:30:00Z"));
+  assert.deepEqual(upcoming(spec, first - 1), [
+    first,
+    Date.parse("2027-03-21T06:30:00Z"),
+    Date.parse("2027-03-28T06:30:00Z"),
+  ]);
+});

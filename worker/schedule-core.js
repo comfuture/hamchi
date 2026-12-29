@@ -46,7 +46,8 @@ export function nextOccurrence(spec, after) {
       Math.max(0, Math.floor((after - spec.at) / 3600000) + 1) * 3600000
     );
   const [y, m, d] = zoneParts(Math.max(after, spec.at - 1), spec.zone);
-  for (let i = 0; i < 9; i++) {
+  // A weekly run may land in a DST gap and skip a full week.
+  for (let i = 0; i < 16; i++) {
     const date = new Date(Date.UTC(y, m - 1, d + i));
     if (spec.repeat === "weekly" && !spec.days.includes(date.getUTCDay()))
       continue;
