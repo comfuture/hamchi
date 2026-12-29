@@ -301,7 +301,10 @@ test("code failure requires a real independent shell action rather than invented
     '{"tool":"shell","input":"python3 -c \'print(2*2)\'","summary":"계산 검증"}',
     (req) => {
       inspected = true;
-      assert.deepEqual(req.text.format.schema.properties.tool.enum, ["shell"]);
+      assert.deepEqual(req.text.format.schema.properties.tool.enum, [
+        "shell",
+        "finish",
+      ]);
       assert.match(req.input[0].content, /실제 실행해 검증/);
       assert.match(req.input[0].content, /실행 결과 전에는 성공했다고 말하지/);
     },
@@ -309,9 +312,15 @@ test("code failure requires a real independent shell action rather than invented
   const action = await decide(env, entries, false);
   assert.equal(action.tool, "shell");
   assert.ok(inspected);
-  await assert.rejects(
-    decide(model('{"tool":"finish","message":"재시도 성공"}'), entries, false),
-    /invalid action/,
+  assert.match(
+    (
+      await decide(
+        model('{"tool":"finish","message":"재시도 성공"}'),
+        entries,
+        false,
+      )
+    ).message,
+    /대체 실행도 확인되지 않았습니다/,
   );
   const last = await decide(
     model('{"tool":"finish","message":"실행 실패"}', (req) => {
@@ -321,5 +330,5 @@ test("code failure requires a real independent shell action rather than invented
     entries,
     true,
   );
-  assert.equal(last.message, "실행 실패");
+  assert.match(last.message, /대체 실행도 확인되지 않았습니다/);
 });
