@@ -1,10 +1,14 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'api.dart';
 
 /// A single, pre-negotiated sender for the lifetime of a voice call.
 class CallVideo {
   CallVideo(this.sender, this.changed, this.send);
+  static const _previewWidth = 1920;
+  static const _sendWidth = 1280;
+  static const _sendFps = 15;
   final RTCRtpSender sender;
   final void Function() changed;
   final void Function(Json) send;
@@ -44,13 +48,16 @@ class CallVideo {
     MediaStream? stream;
     RTCVideoRenderer? view;
     try {
+      // Keep the original capture budget if the encoder can't scale separately.
+      final fullSize = await _configureSender(_previewWidth);
+      if (!_wanted) return;
       stream = await (capture ?? navigator.mediaDevices.getUserMedia)({
         'audio': false,
         'video': {
           'facingMode': 'environment',
-          'width': 1280,
-          'height': 720,
-          'frameRate': 15,
+          'width': fullSize ? _previewWidth : _sendWidth,
+          'height': fullSize ? 1080 : 720,
+          'frameRate': fullSize ? 30 : _sendFps,
         },
       });
       if (!_wanted) return;
@@ -61,6 +68,18 @@ class CallVideo {
       if (!_wanted) return;
       await view.setSrcObject(stream: stream);
       if (!_wanted) return;
+      if (fullSize) {
+        // Some cameras pick a smaller supported format than requested.
+        final settings = track.getSettings();
+        final longEdge = math.max(
+          settings['width'] as num? ?? _previewWidth,
+          settings['height'] as num? ?? 1080,
+        );
+        if (longEdge != _previewWidth) {
+          await _configureSender(longEdge);
+          if (!_wanted) return;
+        }
+      }
       await sender.replaceTrack(track);
       if (!_wanted) {
         await sender.replaceTrack(null);
@@ -76,6 +95,25 @@ class CallVideo {
         busy = false;
         changed();
       }
+    }
+  }
+
+  // Scale at the encoder so the local renderer keeps the camera resolution.
+  Future<bool> _configureSender(num longEdge) async {
+    final parameters = sender.parameters;
+    final encodings = parameters.encodings;
+    if (encodings == null || encodings.isEmpty) return false;
+    parameters.degradationPreference =
+        RTCDegradationPreference.MAINTAIN_RESOLUTION;
+    for (final encoding in encodings) {
+      encoding.scaleResolutionDownBy = math.max(1.0, longEdge / _sendWidth);
+      encoding.maxFramerate = _sendFps;
+    }
+    try {
+      return await sender.setParameters(parameters);
+    } catch (_) {
+      // Native WebRTC can also throw when sender parameters are unsupported.
+      return false;
     }
   }
 

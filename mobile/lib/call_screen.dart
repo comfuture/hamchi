@@ -203,6 +203,7 @@ class _VoiceViewState extends State<VoiceView> with WidgetsBindingObserver {
       final renderer? => RTCVideoView(
         renderer,
         mirror: call.video!.front,
+        filterQuality: FilterQuality.high,
         objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
       ),
       null => null,
