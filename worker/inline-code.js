@@ -7,19 +7,49 @@ import { jsonResponse } from "./openai.js";
 export const inlineCodeUnavailable =
   "코드 실행기를 사용할 수 없어서 실제 실행은 하지 못했어요.";
 
-export function explicitCodeRequest(request) {
+// A request about an already observed result is not a request to execute.
+export function knownCodeResultRequest(request) {
   if (typeof request !== "string") return false;
   if (
-    /실행해도\s*(?:되|돼)|(?:실행|돌리는)\s*(?:방법|원리|절차)|how\s+to\s+(?:run|execute)/i.test(
+    /(?:다시|새로|재차)\s*(?:실행|돌려)|재실행|재계산|검산해|검증해|검색해|찾아\s*줘|\b(?:rerun|run again|execute again|search|verify|recalculate)\b/i.test(
       request,
+    )
+  )
+    return false;
+  return /(?:(?:아까|앞서|이미|방금|이전|위에서)[^.\n]{0,55}(?:실행|돌린|코드)[^.\n]{0,25}결과[^.\n]{0,40}(?:설명|알려|보여|요약|해석)|(?:코드|스크립트|파이썬|자바스크립트|타입스크립트)\s*실행(?:한)?\s*결과[^.\n]{0,35}(?:설명|해석|요약)|\b(?:previous|existing|already)[^.!?]{0,50}(?:code|execution|run)[^.!?]{0,25}(?:result|output)\b)/i.test(
+    request,
+  );
+}
+
+export function explicitCodeRequest(request) {
+  if (typeof request !== "string" || knownCodeResultRequest(request))
+    return false;
+  // Inspect the user's prose rather than verbs embedded in a code block,
+  // quoted literal, or identifier. Ambiguous cases stay with the planner.
+  const suppliedCode = /```/.test(request);
+  const prose = request
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`[^`\r\n]*`/g, " ")
+    .replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, " ");
+  if (
+    /실행해도\s*(?:되|돼)|(?:실행(?:하는|할)?|돌리는)\s*(?:방법|원리|절차)|실행(?:해\s*보기)?\s*전에|실행하지\s*말고|실행\s*없이|how\s+to\s+(?:run|execute)/i.test(
+      prose,
     )
   )
     return false;
   const code =
     /(?:코드|스크립트|파이썬|자바스크립트|타입스크립트|\b(?:python|javascript|typescript|code|script)\b)/i;
-  const execute =
-    /(?:실행(?:을)?\s*(?:해|하라|하세요|해줘)|돌려\s*(?:봐|줘|주세요)|(?:로|으로)\s*[^.\n]{0,50}(?:계산해|검산해|확인해|구해)|\b(?:run|execute|evaluate|test)\b)/i;
-  return code.test(request) && execute.test(request);
+  const korean =
+    /(?:실행(?:을)?\s*(?:해|하고|하라|하세요|시켜|한\s*결과(?:를)?\s*(?:보여|알려|확인))|돌려\s*(?:봐|줘|주세요)|(?:로|으로)\s*[^.\n]{0,50}(?:계산해|검산해|확인해|구해))/i;
+  // English verbs count only at the beginning of a request (optionally after
+  // an explicit polite imperative). "def test" or "run function" inside
+  // an explanation request must not override a correct direct plan.
+  const english =
+    /^\s*(?:(?:can|could|would|will)\s+you\s+|i\s+want\s+you\s+to\s+)?(?:please\s+)?(?:run|execute|evaluate|test)\s+/i;
+  return (
+    (suppliedCode || code.test(prose)) &&
+    (korean.test(prose) || english.test(prose))
+  );
 }
 
 const generation = `지금 사용자 요청 하나에 필요한 격리 코드 실행을 계획하세요. 최신 요청에 충분한 자료가 있으면 다음 JSON 객체만 반환하세요.
@@ -37,7 +67,9 @@ const message = (text, status, language) => ({
   execution: { status, ...(language ? { language } : {}) },
 });
 const modelObject = (result) => JSON.parse(result.text);
-async function boundedModel(request, milliseconds) {
+// Promise.race registers rejection handlers on each input, including a late
+// model response after the deadline settles. No second execution is started.
+export async function boundedModel(request, milliseconds) {
   let timer;
   try {
     return await Promise.race([

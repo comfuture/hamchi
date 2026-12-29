@@ -3,7 +3,11 @@ import { lookup, evidence, searchLanguage } from "./search.js";
 import { openai, respond, jsonResponse, textModel } from "./openai.js";
 import { agentInstructions } from "./soul.js";
 import { codeAvailable } from "./code-execution.js";
-import { explicitCodeRequest, inlineCode } from "./inline-code.js";
+import {
+  explicitCodeRequest,
+  inlineCode,
+  knownCodeResultRequest,
+} from "./inline-code.js";
 export { politeSpeech } from "./soul.js";
 const voices = new Set([
   "noeul",
@@ -380,7 +384,38 @@ async function planChat(env, body, messages, emit, owner) {
     explicit ? undefined : emit,
     "plan",
   );
-  const decision = routePlan(JSON.parse(result.text), request, !!owner);
+  let decision;
+  try {
+    decision = routePlan(JSON.parse(result.text), request, !!owner);
+  } catch {
+    return measured(result, {
+      mode: "answer",
+      text: "요청을 분석하지 못했어요. 실제 작업을 시작하지 않았어요. 다시 시도해 주세요.",
+    });
+  }
+  if (decision.mode !== "answer" && knownCodeResultRequest(request)) {
+    const prior = await respond(
+      env,
+      [
+        {
+          role: "system",
+          content:
+            agentInstructions +
+            preferences(body) +
+            tableGuidance(body.tableColumns) +
+            " 사용자가 이미 확인한 결과를 설명해 달라고 했습니다. 아래 대화에서 확인된 결과만 설명하고 새 실행을 했다고 주장하지 마세요. 도구는 사용할 수 없습니다.",
+        },
+        ...messages.slice(1),
+      ],
+      {},
+    );
+    return measured(prior, {
+      mode: "answer",
+      text:
+        prior.text ||
+        "이미 확인한 결과를 찾지 못했어요. 새로 실행하지 않았어요.",
+    });
+  }
   if (decision.mode === "code" || (explicit && decision.mode === "answer"))
     return measured(result, await inlineCode(env, owner, request));
   return measured(
@@ -503,17 +538,18 @@ export async function chat(env, body, emit, trustedOwner) {
   else {
     if (owner && explicitCodeRequest(latest.content))
       return inlineCode(env, owner, latest.content);
-    options.tools =
-      owner && codeAvailable(env)
-        ? [
-            ...tools,
-            tool(
-              "inline_code",
-              "사용자가 요청한 한 번의 격리 코드 계산·변환을 현재 채팅에서 실행합니다. 실제 실행 요청 또는 도구가 필요한 계산에만 사용하고 단순 산수·설명에는 사용하지 마세요.",
-              {},
-            ),
-          ]
-        : tools;
+    if (!knownCodeResultRequest(latest?.content))
+      options.tools =
+        owner && codeAvailable(env)
+          ? [
+              ...tools,
+              tool(
+                "inline_code",
+                "사용자가 요청한 한 번의 격리 코드 계산·변환을 현재 채팅에서 실행합니다. 실제 실행 요청 또는 도구가 필요한 계산에만 사용하고 단순 산수·설명에는 사용하지 마세요.",
+                {},
+              ),
+            ]
+          : tools;
   }
   const result = await respond(
     env,
@@ -523,7 +559,11 @@ export async function chat(env, body, emit, trustedOwner) {
   );
   const action = result.output.find((item) => item.type === "function_call");
   if (action && !body.observation) {
-    if (action.name === "inline_code" && owner)
+    if (
+      action.name === "inline_code" &&
+      owner &&
+      !knownCodeResultRequest(latest.content)
+    )
       return measured(result, await inlineCode(env, owner, latest.content));
     const { site, query, newTab, lang } = JSON.parse(action.arguments);
     if (typeof query !== "string" || !query.trim()) throw Error("Bad query");
