@@ -252,7 +252,7 @@ export class AgentJob extends WorkflowEntrypoint {
               // Unsupported/unauthorized paid model or invalid request is not
               // transient. Do not retry or silently switch the chosen model.
               if (
-                model !== textModel &&
+                (model !== textModel || effort !== "low") &&
                 error instanceof OpenAIRequestError &&
                 [400, 401, 403, 404].includes(error.status)
               ) {

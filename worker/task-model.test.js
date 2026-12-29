@@ -237,11 +237,16 @@ test("ordinary callers retain Terra and arbitrary provider model strings cannot 
 
 test("actual AgentJob selection, shell step and final planner use persisted model; denied model fails once", async () => {
   const { AgentJob, startJob } = await import("./jobs.js");
-  for (const denied of [false, true]) {
+  for (const [complexity, chosenEffort, denied] of [
+    ["moderate", "medium", false],
+    ["moderate", "medium", true],
+    ["simple", "none", true],
+    ["simple", "medium", true],
+  ]) {
     let planCalls = 0;
     const { env, calls } = gateway((req) => {
       if (req.query.text.format.name === "task_complexity")
-        return completion('{"complexity":"moderate","effort":"medium"}');
+        return completion(JSON.stringify({ complexity, effort: chosenEffort }));
       planCalls++;
       if (denied) return new Response("denied", { status: 403 });
       return completion(
@@ -304,17 +309,17 @@ test("actual AgentJob selection, shell step and final planner use persisted mode
         },
       },
     );
-    assert.equal(model, taskModels.moderate);
-    assert.equal(effort, "medium");
+    assert.equal(model, taskModels[complexity]);
+    assert.equal(effort, chosenEffort);
     assert.ok(
-      calls.slice(1).every((c) => c.query.reasoning.effort === "medium"),
+      calls.slice(1).every((c) => c.query.reasoning.effort === chosenEffort),
     );
     assert.equal(status, denied ? "failed" : "complete");
     assert.deepEqual(
       calls.map((c) => c.query.model),
       denied
-        ? [textModel, taskModels.moderate]
-        : [textModel, taskModels.moderate, taskModels.moderate],
+        ? [textModel, taskModels[complexity]]
+        : [textModel, taskModels[complexity], taskModels[complexity]],
     );
     assert.equal(planCalls, denied ? 1 : 2);
     assert.equal(entries.at(-1).kind, denied ? "error" : "answer");
