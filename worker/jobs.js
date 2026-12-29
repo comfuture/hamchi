@@ -1,4 +1,6 @@
 import { runCode } from "./code-execution.js";
+import { ensureTaskModel } from "./task-model.js";
+import { OpenAIRequestError, textModel } from "./openai.js";
 import { decision } from "./poppy-access.js";
 import { conversationActions, conversationTurn } from "./poppy-conversation.js";
 import { executePoppy, pilotEnabled } from "./poppy-jobs.js";
@@ -35,6 +37,7 @@ export async function startJob(
     kind: "user",
     message,
     goal: goal || message,
+    modelRouting: true,
     ...(binding ? { binding } : {}),
     ...(body.skill ? { skill: body.skill, skillName: body.skill.name } : {}),
     tableColumns: [2, 3, 4].includes(body.tableColumns) ? body.tableColumns : 3,
@@ -213,15 +216,58 @@ export class AgentJob extends WorkflowEntrypoint {
           },
           async () => {
             const log = await vault().task(id);
-            if (log.status !== "running") return null;
+            if (log.status !== "running")
+              return log.status === "failed" &&
+                log.seq === n &&
+                log.entries[n]?.reason === "task_model_request_rejected"
+                ? "failed"
+                : null;
             // A retry after a committed event must replay the existing decision.
             if (log.seq >= n)
               return log.entries[n]?.approval
                 ? "approval"
                 : log.entries[n]?.tool;
-            const a = log.entries[0].binding
-              ? await planConnector(this.env, log.entries, i === maxSteps)
-              : await decide(this.env, log.entries, i === maxSteps);
+            const model = await ensureTaskModel(this.env, vault(), log);
+            if (!model) return null;
+            let a;
+            try {
+              a = log.entries[0].binding
+                ? await planConnector(
+                    this.env,
+                    log.entries,
+                    i === maxSteps,
+                    model,
+                  )
+                : await decide(
+                    this.env,
+                    log.entries,
+                    i === maxSteps,
+                    false,
+                    model,
+                  );
+            } catch (error) {
+              // Unsupported/unauthorized paid model or invalid request is not
+              // transient. Do not retry or silently switch the chosen model.
+              if (
+                model !== textModel &&
+                error instanceof OpenAIRequestError &&
+                [400, 401, 403, 404].includes(error.status)
+              ) {
+                await vault().taskEvent(
+                  id,
+                  n,
+                  {
+                    kind: "error",
+                    reason: "task_model_request_rejected",
+                    message:
+                      "선택한 작업 모델의 요청이 거부되어 중단했어요. 모델 접근 권한 또는 설정을 확인해 주세요.",
+                  },
+                  "failed",
+                );
+                return "failed";
+              }
+              throw error;
+            }
             const done = a.tool === "finish";
             await vault().taskEvent(
               id,
@@ -235,6 +281,10 @@ export class AgentJob extends WorkflowEntrypoint {
           },
         );
         if (!plannedTool) return;
+        if (plannedTool === "failed") {
+          await notify("failed");
+          return;
+        }
         if (plannedTool === "finish") {
           await notify("complete");
           return;

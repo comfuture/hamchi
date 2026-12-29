@@ -1,10 +1,18 @@
 import { readResponseEvents } from "./chat-stream.js";
 import { byok } from "./gateway.js";
 
-export const textModel = "gpt-6.1-terra";
+import { textModel, taskTextModel } from "./task-models.js";
+export { textModel };
+export class OpenAIRequestError extends Error {
+  constructor(status) {
+    super("OpenAI request failed");
+    this.name = "OpenAIRequestError";
+    this.status = status;
+  }
+}
 export async function openai(env, endpoint, query) {
   const response = await byok(env, "openai", "default", endpoint, query);
-  if (!response.ok) throw Error("OpenAI request failed");
+  if (!response.ok) throw new OpenAIRequestError(response.status);
   return response.json();
 }
 
@@ -14,7 +22,7 @@ export async function respond(env, input, options = {}, emit, mode = "text") {
     max_output_tokens: 4096,
     ...options,
     input,
-    model: textModel,
+    model: taskTextModel(options.model),
     store: false,
   };
   let result;
@@ -23,7 +31,7 @@ export async function respond(env, input, options = {}, emit, mode = "text") {
       ...query,
       stream: true,
     });
-    if (!response.ok) throw Error("OpenAI request failed");
+    if (!response.ok) throw new OpenAIRequestError(response.status);
     result = await readResponseEvents(response, mode, emit);
   } else result = await openai(env, "responses", query);
   if (result.status !== "completed" || !Array.isArray(result.output))
@@ -49,6 +57,7 @@ export function jsonResponse(
   effort = "low",
   emit,
   mode = "answer",
+  model = textModel,
 ) {
   return respond(
     env,
@@ -56,6 +65,7 @@ export function jsonResponse(
     {
       text: { format: { type: "json_object" } },
       reasoning: { effort },
+      model,
     },
     emit,
     mode,

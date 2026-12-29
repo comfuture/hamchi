@@ -145,7 +145,7 @@ HTTPS 페이지에서 로그인, 비밀번호, API 키 또는 토큰 입력란�
 
 ## Worker 운영과 기기 등록
 
-Worker 한 개에 Workers AI, Browser Run, D1, SQLite Durable Objects, Workflows, 정적 에셋을 바인딩합니다. Node.js 24 환경에서 검증했습니다. 최초 빌드에는 linux/arm64 컨테이너를 실행할 수 있는 Docker가 필요합니다. `worker/build-python.sh`가 별도 읽기 전용 디스크를 만들고 `prepare-shell.mjs`가 이미지와 각 조각의 SHA-256을 `python-image.json`과 비교합니다. 이미 검증된 에셋이 있으면 Docker 빌드를 생략합니다. 설치별 셸 Durable Object는 도구 디스크만 SQLite에 캐시하고 마지막 시작 후 7일이 지나면 캐시 테이블을 삭제합니다. AI Gateway `default`의 Provider Keys에 OpenAI 키를 `default` 별칭으로 등록하세요. 모든 OpenAI 호출은 이 키를 지정하고 `cf-aig-no-wholesale: true`로 Unified Billing 전환을 차단합니다. 채팅, 검색 요약, 메모리, 장기 작업 및 통화 중 도구 판단은 `gpt-6.1-terra`, 음성과 카메라 영상은 `gpt-live-1.2`를 사용합니다. 신규 환경에서는 `worker/wrangler.jsonc`의 Worker 이름을 본인 환경에 맞게 바꾸세요.
+Worker 한 개에 Workers AI, Browser Run, D1, SQLite Durable Objects, Workflows, 정적 에셋을 바인딩합니다. Node.js 24 환경에서 검증했습니다. 최초 빌드에는 linux/arm64 컨테이너를 실행할 수 있는 Docker가 필요합니다. `worker/build-python.sh`가 별도 읽기 전용 디스크를 만들고 `prepare-shell.mjs`가 이미지와 각 조각의 SHA-256을 `python-image.json`과 비교합니다. 이미 검증된 에셋이 있으면 Docker 빌드를 생략합니다. 설치별 셸 Durable Object는 도구 디스크만 SQLite에 캐시하고 마지막 시작 후 7일이 지나면 캐시 테이블을 삭제합니다. AI Gateway `default`의 Provider Keys에 OpenAI 키를 `default` 별칭으로 등록하세요. 모든 OpenAI 호출은 이 키를 지정하고 `cf-aig-no-wholesale: true`로 Unified Billing 전환을 차단합니다. 일반 채팅, 검색 요약, 메모리, 통화 중 도구 판단은 `gpt-6.1-terra`, 음성과 카메라 영상은 `gpt-live-1.2`를 사용합니다. 새로운 장기 작업은 첫 계획 단계에서 복잡도를 분류해 Terra, Sol, Astra 중 하나를 선택합니다. 신규 환경에서는 `worker/wrangler.jsonc`의 Worker 이름을 본인 환경에 맞게 바꾸세요.
 
 공개 검색에는 [DeepSeek 독립 검색 API](https://api-docs.deepseek.com/guides/search/)를 사용합니다. AI Gateway `default`의 Provider Keys에 DeepSeek 키를 `hamchi` 별칭으로 등록하세요. Worker가 저장된 키로 `v1/tools/search`를 호출합니다. 검색어와 언어 조건만 전달하고 채팅 이력과 사용자 설정을 보내지 않습니다. DeepSeek 호출은 자체 계정 잔액을 사용하며 오류나 빈 결과에 다른 유료 검색을 반복하지 않습니다.
 
@@ -168,6 +168,14 @@ npx wrangler secret list
 ```
 
 새 Worker에서만 32바이트 이상 난수로 만든 `VAULT_KEY`를 Worker secret으로 등록합니다. 기존 키를 교체하면 이전 데이터 복호화가 불가능합니다. 앱에 공급자 키나 Vault 키를 넣지 않습니다.
+
+### 장기 작업 모델 선택
+
+새로 시작하거나 예약되어 실행되는 작업의 원래 요청을 Terra의 작은 구조화된 응답으로 한 번 분류합니다. 단순 조회·계산·요약·간단한 코드는 `gpt-6.1-terra`, 의존적인 다단계 조사·분석·일반 프로그래밍은 `gpt-6.2-sol`, 어려운 논리·복합 제약·심층 연구 및 코딩은 `gpt-6.3-astra`를 선택합니다. 이 판단은 서버에서 허용된 세 모델로만 이루어지고, 분류 요청이나 응답에 문제가 있으면 Terra가 기본값입니다. 이미 진행 중이던 기존 작업은 Terra를 유지합니다.
+
+선택 결과는 첫 계획 전에 작업 기록에 고정되어 이후 계획·최종 답변·재개에서도 동일한 모델을 사용합니다. 일반 채팅과 별도의 보조 검색/인증/안전 판단 모델, 예약 알림 시스템은 기존 동작을 유지합니다. 작업 기록 상단에서 선택된 모델을 확인할 수 있습니다. 계정에서 해당 모델 요청이 거부되면 다른 모델로 몰래 바꾸거나 같은 거부 요청을 반복하지 않고 작업을 중단합니다. 일시적인 오류에는 기존 재시도 한도가 적용됩니다.
+
+[OpenAI 모델 선택 가이드](https://developers.openai.com/api/docs/guides/model-selection) 및 [모델 카탈로그](https://developers.openai.com/api/docs/models) 기준 표준 단문 텍스트 100만 토큰당 입력/출력 가격은 Terra $1/$5, Sol $2/$10, Astra $8/$40입니다. 따라서 어렵다는 이유가 충분할 때만 상위 모델을 고릅니다. 기존 BYOK 및 도구 한도는 유지하며 실제 계정의 상위 모델 접근 권한은 별도 확인이 필요합니다.
 
 ### 선택 기능: 격리된 코드 실행기 (Workers Paid)
 
