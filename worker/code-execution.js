@@ -12,9 +12,11 @@ const maxOutput = 4000;
 // infrastructure details. Only finite, constant diagnostic categories leave this scope.
 export function classifyCodeError(error, stage, timedOut = false) {
   if (timedOut) return "deadline";
+  if (stage === "decode") return "invalid_json";
   let message = "";
   try {
-    if (typeof error?.message === "string")
+    if (typeof error === "string") message = error.slice(0, 2000);
+    else if (typeof error?.message === "string")
       message = error.message.slice(0, 2000);
   } catch {}
   if (/sub.?requests?|cpu.?ms|resource.?limit|exceeded.*cpu/i.test(message))
@@ -53,7 +55,6 @@ export function classifyCodeError(error, stage, timedOut = false) {
     )
   )
     return "provider_internal";
-  if (stage === "decode") return "invalid_json";
   return "unknown";
 }
 function diagnosticFailure(language, stage, reason, message) {
