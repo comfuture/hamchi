@@ -1,6 +1,12 @@
 // Generated code is never evaluated in the parent Worker. Each call gets a
-// fresh, disconnected isolate with an explicit input and no service bindings.
+// disconnected runner with an explicit input and no service bindings.
 import { transform } from "sucrase";
+import {
+  fixedId,
+  fixedConfig,
+  fixedSource,
+  fixedWasm,
+} from "./quickjs-payload.generated.js";
 
 const langs = new Set(["javascript", "typescript", "python"]);
 const encoder = new TextEncoder();
@@ -63,11 +69,6 @@ function diagnosticFailure(language, stage, reason, message) {
   console.warn("hamchi_code_execution_failure", { language, stage, reason });
   return failure(message + " (진단: " + stage + "/" + reason + ")");
 }
-const jsWrapper = `import { main } from "./user.js";
-export default { async fetch(request) {
-  const value = await main(await request.json());
-  return new Response(JSON.stringify(value === undefined ? null : value));
-}};`;
 const pyWrapper = `from workers import WorkerEntrypoint, Response
 import json
 from user import main
@@ -79,7 +80,106 @@ class Default(WorkerEntrypoint):
 
 export const codeAvailable = (env) =>
   env.CODE_EXECUTION_ENABLED === "true" &&
-  typeof env.LOADER?.load === "function";
+  (typeof env.LOADER?.get === "function" ||
+    typeof env.LOADER?.load === "function");
+
+// Requested program and owner never affect the fixed code or stable ID.
+export function fixedWorkerCode() {
+  return {
+    ...fixedConfig,
+    env: {},
+    limits: { ...fixedConfig.limits },
+    modules: {
+      "quickjs.js": { js: fixedSource },
+      "quickjs.wasm": {
+        wasm: Uint8Array.from(atob(fixedWasm), (c) => c.charCodeAt(0)).buffer,
+      },
+    },
+  };
+}
+function cap(env, name, fallback, maximum) {
+  const value = env[name];
+  // Invalid/missing config cannot disable the cap or silently raise it.
+  if (typeof value !== "string" || !/^[1-9][0-9]{0,7}$/.test(value))
+    return fallback;
+  const number = Number(value);
+  return number <= maximum ? number : fallback;
+}
+export function codeCaps(env, python) {
+  return python
+    ? [
+        {
+          scope: "installation",
+          key: "code",
+          cap: cap(env, "CODE_PY_INSTALL_DAY", 10, 30),
+          period: "day",
+        },
+        {
+          scope: "global",
+          key: "code",
+          cap: cap(env, "CODE_PY_GLOBAL_DAY", 30, 30),
+          period: "day",
+        },
+        {
+          scope: "global",
+          key: "code-month",
+          cap: cap(env, "CODE_PY_GLOBAL_MONTH", 900, 900),
+          period: "month",
+        },
+      ]
+    : [
+        {
+          scope: "installation",
+          key: "quickjs-code",
+          cap: cap(env, "CODE_JS_INSTALL_DAY", 100, 500),
+          period: "day",
+        },
+        {
+          scope: "global",
+          key: "quickjs-code",
+          cap: cap(env, "CODE_JS_GLOBAL_DAY", 1000, 2000),
+          period: "day",
+        },
+        {
+          scope: "global",
+          key: "quickjs-code-month",
+          cap: cap(env, "CODE_JS_GLOBAL_MONTH", 20000, 30000),
+          period: "month",
+        },
+      ];
+}
+export function resetTime(period, now = new Date()) {
+  return new Date(
+    Date.UTC(
+      now.getUTCFullYear(),
+      now.getUTCMonth() + (period === "month" ? 1 : 0),
+      period === "month" ? 1 : now.getUTCDate() + 1,
+    ),
+  ).toISOString();
+}
+const limitFailure = (python, limit) =>
+  failure(
+    (python ? "Python" : "JavaScript/TypeScript") +
+      " 코드 실행 " +
+      (limit.scope === "installation" ? "설치별" : "전체") +
+      " " +
+      (limit.period === "month" ? "월간" : "일일") +
+      " " +
+      limit.cap +
+      "회 한도에 도달했어요. 초기화: " +
+      resetTime(limit.period) +
+      " (UTC).",
+  );
+const fixedErrors = {
+  output_limit:
+    "코드 결과가 4000바이트를 초과했거나 JSON으로 반환할 수 없어요.",
+  async_result: "JS/TS 실행기는 동기 JSON 반환만 지원해요.",
+  interrupted: "코드 실행 시간 제한을 넘었어요.",
+  guest_error:
+    "코드 실행에 실패했어요. main 함수와 JSON 반환값을 확인해 주세요.",
+  invalid_input: "코드 입력 형식을 확인해 주세요.",
+  busy: "코드 실행기가 다른 실행을 처리하고 있어 이번에는 실행하지 못했어요.",
+};
 
 export function codeInput(raw) {
   if (typeof raw !== "string" || bytes(raw) > 16000)
@@ -108,21 +208,31 @@ export async function runCode(env, owner, raw) {
   } catch {
     return failure("코드 입력 형식을 확인해 주세요.");
   }
-  // Reserve before loading, never retry an uncertain execution. A global cap
-  // of 30/day leaves headroom within 1,000 monthly included creations.
-  if (
-    !(await env.VAULT.getByName(owner).allow("code", 5)) ||
-    !(await env.VAULT.getByName("budget").allow("code", 30)) ||
-    !(await env.VAULT.getByName("budget").allow("code-month", 900, "month"))
-  )
-    return failure("코드 실행 일일 또는 월간 한도에 도달했어요.");
   const py = data.language === "python";
+  if (typeof env.LOADER?.[py ? "load" : "get"] !== "function")
+    return failure(unavailable);
   let source = data.source;
   try {
     if (data.language === "typescript")
       source = transform(source, { transforms: ["typescript"] }).code;
   } catch {
     return failure("TypeScript 컴파일에 실패했어요.");
+  }
+  if (!py && bytes(source) > 20000)
+    return failure("변환된 코드가 실행기 크기 제한을 초과했어요.");
+  // Reserve attempts, never refund uncertain calls or reset existing native
+  // usage keys during the migration. QuickJS has a separate request budget.
+  try {
+    for (const limit of codeCaps(env, py)) {
+      if (
+        !(await env.VAULT.getByName(
+          limit.scope === "installation" ? owner : "budget",
+        ).allow(limit.key, limit.cap, limit.period))
+      )
+        return limitFailure(py, limit);
+    }
+  } catch {
+    return failure("코드 실행 한도를 확인할 수 없어요.");
   }
   const controller = new AbortController();
   let timer;
@@ -139,29 +249,31 @@ export async function runCode(env, owner, raw) {
     return await Promise.race([
       timeout,
       (async () => {
-        const worker = env.LOADER.load({
-          compatibilityDate: "2026-12-01",
-          compatibilityFlags: py ? ["python_workers"] : [],
-          mainModule: py ? "worker.py" : "worker.js",
-          modules: py
-            ? { "worker.py": pyWrapper, "user.py": source }
-            : { "worker.js": jsWrapper, "user.js": source },
-          globalOutbound: null,
-          env: {},
-          limits: { cpuMs: py ? 1000 : 250, subRequests: 0 },
-        });
+        const worker = py
+          ? env.LOADER.load({
+              compatibilityDate: "2026-12-01",
+              compatibilityFlags: ["python_workers"],
+              mainModule: "worker.py",
+              modules: { "worker.py": pyWrapper, "user.py": source },
+              globalOutbound: null,
+              env: {},
+              limits: { cpuMs: 1000, subRequests: 0 },
+            })
+          : env.LOADER.get(fixedId, fixedWorkerCode);
         stage = "entrypoint";
         const entrypoint = worker.getEntrypoint();
         stage = "fetch";
         const response = await entrypoint.fetch(
           new Request("https://code.invalid/run", {
             method: "POST",
-            body: JSON.stringify(data.input ?? null),
+            body: JSON.stringify(
+              py ? (data.input ?? null) : { source, input: data.input ?? null },
+            ),
             headers: { "Content-Type": "application/json" },
             signal: controller.signal,
           }),
         );
-        if (!response.ok || !response.body)
+        if ((!response.ok && (py || response.status !== 422)) || !response.body)
           return diagnosticFailure(
             data.language,
             stage,
@@ -184,7 +296,13 @@ export async function runCode(env, owner, raw) {
           }
           output += decoder.decode();
           stage = "decode";
-          JSON.parse(output);
+          const value = JSON.parse(output);
+          if (!response.ok)
+            return failure(
+              Object.hasOwn(fixedErrors, value?.reason)
+                ? fixedErrors[value.reason]
+                : "코드 실행에 실패했어요.",
+            );
           return { output };
         } finally {
           await reader.cancel().catch(() => {});

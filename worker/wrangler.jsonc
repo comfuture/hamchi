@@ -54,7 +54,7 @@
     "enabled": false,
   },
   "build": {
-    "command": "npm run prepare:shell",
+    "command": "npm run prepare:shell && npm run prepare:quickjs",
   },
   "assets": {
     "directory": ".shell-assets",

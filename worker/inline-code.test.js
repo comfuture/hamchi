@@ -33,8 +33,8 @@ function fixture(decision = codePlan, output = "42", generated = proposal) {
       },
     },
     LOADER: {
-      load(config) {
-        sandboxCalls.push(config);
+      get(id, callback) {
+        sandboxCalls.push(callback());
         return {
           getEntrypoint() {
             return {
@@ -134,7 +134,7 @@ test("a signed normal chat executes once in-place, returns actual result, and ch
   assert.equal(f.sandboxCalls[0].globalOutbound, null);
   assert.equal(f.sandboxCalls[0].limits.subRequests, 0);
   assert.deepEqual(f.sandboxCalls[0].env, {});
-  assert.equal(f.sandboxCalls[1], 21);
+  assert.deepEqual(f.sandboxCalls[1], { source: proposal.source, input: 21 });
   assert.equal(f.modelCalls.length, 3);
   for (const query of f.modelCalls.slice(1)) {
     assert.doesNotMatch(
@@ -144,8 +144,14 @@ test("a signed normal chat executes once in-place, returns actual result, and ch
     assert.equal(query.tools, undefined);
   }
   // Spoofed body owner not used by the real authenticated entry point:
-  assert.equal(await env.VAULT.getByName(owners[0]).allow("code", 1), false);
-  assert.equal(await env.VAULT.getByName(owners[1]).allow("code", 1), true);
+  assert.equal(
+    await env.VAULT.getByName(owners[0]).allow("quickjs-code", 1),
+    false,
+  );
+  assert.equal(
+    await env.VAULT.getByName(owners[1]).allow("quickjs-code", 1),
+    true,
+  );
 });
 
 test("explicit run cannot be turned into a speculative streamed direct answer", async () => {
@@ -161,9 +167,14 @@ test("explicit run cannot be turned into a speculative streamed direct answer", 
   assert.doesNotMatch(frames[0].result.text, /speculative/);
   assert.equal(f.sandboxCalls.length, 2);
   assert.deepEqual(f.limits, [
-    { owner: "owner", key: "code", limit: 5, period: undefined },
-    { owner: "budget", key: "code", limit: 30, period: undefined },
-    { owner: "budget", key: "code-month", limit: 900, period: "month" },
+    { owner: "owner", key: "quickjs-code", limit: 100, period: "day" },
+    { owner: "budget", key: "quickjs-code", limit: 1000, period: "day" },
+    {
+      owner: "budget",
+      key: "quickjs-code-month",
+      limit: 20000,
+      period: "month",
+    },
   ]);
 });
 

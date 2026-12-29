@@ -266,7 +266,7 @@ test("code action is offered only with the opt-in Loader and suppressed after fa
   const env = model(output);
   env.CODE_EXECUTION_ENABLED = "true";
   await assert.rejects(decide(env, entries, false), /invalid action/);
-  env.LOADER = { load() {} };
+  env.LOADER = { get() {} };
   const action = await decide(env, entries, false);
   assert.equal(action.tool, "code");
   assert.equal(action.language, "typescript");

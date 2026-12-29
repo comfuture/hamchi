@@ -12,7 +12,9 @@
   "scripts": {
     "test": "node --test",
     "prepare:shell": "node prepare-shell.mjs",
-    "check:shell": "node check-shell.mjs"
+    "check:shell": "node check-shell.mjs",
+    "prepare:quickjs": "node prepare-quickjs.mjs",
+    "pretest": "npm run prepare:quickjs"
   },
   "keywords": [],
   "author": "",
@@ -20,8 +22,11 @@
   "type": "module",
   "dependencies": {
     "@cloudflare/puppeteer": "^2.0.1",
+    "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
+    "esbuild": "0.28.2",
     "jsonc-parser": "3.3.1",
     "prettier": "^3.10.3",
+    "quickjs-emscripten-core": "0.32.0",
     "sucrase": "3.35.1",
     "unkernel": "0.3.0-261208-e33fa0c",
     "wrangler": "^4.173.1",
