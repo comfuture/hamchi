@@ -30,6 +30,12 @@ String jobStatus(Json data) => switch (data['status']) {
         : '작업 중',
   _ => '상태 확인 중',
 };
+String? jobModelLabel(Json data) => switch (data['model']) {
+  'gpt-6.1-terra' => 'Terra',
+  'gpt-6.2-sol' => 'Sol',
+  'gpt-6.3-astra' => 'Astra 6.3',
+  _ => null,
+};
 String _clock(int time) {
   final t = DateTime.fromMillisecondsSinceEpoch(time);
   return '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
@@ -518,7 +524,8 @@ class _JobDetailsState extends State<JobDetails> {
               if (data != null)
                 Center(
                   child: Text(
-                    '${_clock(data!['time'])} 시작  ·  도구 ${data!['count'] ?? 0}회',
+                    '${_clock(data!['time'])} 시작  ·  도구 ${data!['count'] ?? 0}회'
+                    '${jobModelLabel(data!) == null ? '' : '  ·  ${jobModelLabel(data!)}'}',
                     style: const TextStyle(color: muted, fontSize: 13),
                   ),
                 ),

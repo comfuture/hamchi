@@ -58,7 +58,7 @@ function planFormat(final, left, enabled, fallback) {
   };
 }
 
-export async function decide(env, entries, final, skipSearch = false) {
+export async function decide(env, entries, final, skipSearch = false, model) {
   const enabled =
     codeAvailable(env) && !entries.some((e) => e.tool === "code" && e.failed);
   const [first, ...history] = entries;
@@ -146,6 +146,7 @@ export async function decide(env, entries, final, skipSearch = false) {
     ],
     {
       reasoning: { effort: "low" },
+      model,
       text: { format: planFormat(final, budget.left, enabled, fallback) },
     },
   );
@@ -171,7 +172,7 @@ export async function decide(env, entries, final, skipSearch = false) {
   const queries = tool === "search" ? budget.select(a) : [];
   if (tool === "search" && !queries.length) {
     if (!budget.left) throw Error("invalid action");
-    return decide(env, entries, final, true);
+    return decide(env, entries, final, true, model);
   }
   return {
     tool,

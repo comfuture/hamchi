@@ -1,3 +1,4 @@
+import { taskTextModel } from "./task-models.js";
 import { PoppyGrants } from "./poppy-grants.js";
 import { createHmac } from "node:crypto";
 import { Registry, itemId } from "./registry.js";
@@ -215,6 +216,7 @@ export class Vault extends DurableObject {
         tool: event.tool || null,
         kind: event.kind,
         approval: event.approval === true,
+        ...(prior?.model ? { model: taskTextModel(prior.model) } : {}),
         count:
           (prior?.count ?? 0) +
           (event.kind === "tool" ? 1 + (event.parallel?.length ?? 0) : 0),
@@ -223,7 +225,13 @@ export class Vault extends DurableObject {
     });
   }
   async reserveScheduledJob(id, event) {
-    return this.taskEvent(id, 0, event, "running", true);
+    return this.taskEvent(
+      id,
+      0,
+      { ...event, modelRouting: true },
+      "running",
+      true,
+    );
   }
   async failScheduledLaunch(id) {
     return this.taskEvent(
@@ -276,6 +284,20 @@ export class Vault extends DurableObject {
         return false;
       await tx.put(key, { ...head, approval: false });
       return true;
+    });
+  }
+  // Model identity is non-sensitive job metadata; task content remains encrypted.
+  // Freeze once while the untouched job is still running; cancel and progress
+  // races cannot resurrect a finished task or reroute an existing plan.
+  async selectTaskModel(id, model) {
+    const key = "task:" + id;
+    return this.ctx.storage.transaction(async (tx) => {
+      const head = await tx.get(key);
+      if (!head || head.status !== "running") return null;
+      if (head.model || head.seq !== 0) return taskTextModel(head.model);
+      const selected = taskTextModel(model);
+      await tx.put(key, { ...head, model: selected });
+      return selected;
     });
   }
   async taskStatus(id) {
