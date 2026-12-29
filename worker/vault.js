@@ -161,7 +161,14 @@ export class Vault extends DurableObject {
     });
   }
   // A separate namespace, with one authenticated ciphertext per log event.
-  async taskEvent(id, seq, event, status = "running", scheduled = false) {
+  async taskEvent(
+    id,
+    seq,
+    event,
+    status = "running",
+    scheduled = false,
+    expectedSeq = null,
+  ) {
     const head = "task:" + id;
     const name = "log:" + id + ":" + String(seq).padStart(3, "0");
     const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -173,6 +180,11 @@ export class Vault extends DurableObject {
     );
     return this.ctx.storage.transaction(async (tx) => {
       const prior = await tx.get(head);
+      if (
+        expectedSeq !== null &&
+        (prior?.status !== "running" || prior.seq !== expectedSeq)
+      )
+        return false;
       if (scheduled && prior) return true;
       if (scheduled) {
         const today = new Date().toISOString().slice(0, 10);
@@ -212,6 +224,19 @@ export class Vault extends DurableObject {
   }
   async reserveScheduledJob(id, event) {
     return this.taskEvent(id, 0, event, "running", true);
+  }
+  async failScheduledLaunch(id) {
+    return this.taskEvent(
+      id,
+      999,
+      {
+        kind: "error",
+        message: "예약된 작업을 시작하지 못했어요. 나중에 다시 시도해 주세요.",
+      },
+      "failed",
+      false,
+      0,
+    );
   }
   async scheduledPlayAllowed() {
     return Boolean(

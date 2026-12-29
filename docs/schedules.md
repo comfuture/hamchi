@@ -61,8 +61,9 @@ disabled. Reopening the schedule list after reenabling re-arms an owner whose
 alarm was cleared. Set the feature flag only in a chosen pilot environment.
 No production flag, migration or deployment is made by this change.
 
-Local acceptance uses an actual Miniflare/workerd SQLite DO alarm with a
-fixture Vault. It verifies that an idle app is not needed, duplicate create
-uses one ID and another owner sees no data. Live Cloudflare/FCM delivery,
+Local acceptance uses an actual Miniflare/workerd SQLite DO alarm with the
+actual Vault in a test harness. It verifies that an idle app is not needed,
+duplicate create uses one ID, owner data is isolated, and exhausted launch
+retries fail the untouched Vault reservation without overriding progressed work. Live Cloudflare/FCM delivery,
 production Workflow dispatch and native handset testing are separate rollout
 gates, not proven by the local fixture.

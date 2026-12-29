@@ -251,6 +251,15 @@ export class ScheduleOwner extends DurableObject {
     if (this.env.SCHEDULE_ENABLED !== "enabled") return;
     const vault = this.env.VAULT.getByName(owner);
     let result;
+    const finishLaunch = async () => {
+      // A lost Workflow response is ambiguous. Do not overwrite progress or a
+      // terminal result. Only an untouched Vault reservation may be failed.
+      if (await vault.failScheduledLaunch(run)) {
+        await sendCompletion(this.env, vault, run, "failed").catch(() => {});
+        return "failed";
+      }
+      return (await vault.taskStatus(run))?.status ?? "failed";
+    };
     try {
       if (
         !Object.values(JSON.parse(this.env.DEVICE_ALLOWLIST || "{}")).includes(
@@ -259,6 +268,11 @@ export class ScheduleOwner extends DurableObject {
         !(await vault.scheduledPlayAllowed())
       ) {
         result = "blocked";
+        if (
+          claim.spec.kind === "job" &&
+          (await vault.taskStatus(run))?.status === "running"
+        )
+          result = await finishLaunch();
       } else if (claim.spec.kind === "reminder") {
         await vault.taskEvent(run, 0, {
           kind: "user",
@@ -277,6 +291,8 @@ export class ScheduleOwner extends DurableObject {
             () => {},
           );
         result = "complete";
+      } else if (claim.attempts > 6) {
+        result = await finishLaunch();
       } else {
         const prior = await vault.taskStatus(run);
         if (prior && prior.status !== "running") {
@@ -306,14 +322,25 @@ export class ScheduleOwner extends DurableObject {
               });
             } catch {
               const instance = await this.env.JOBS.get(run);
-              await instance.status();
+              const state = await instance.status();
+              if (!state?.status || state.status === "unknown")
+                throw Error("launch unknown");
             }
             result = "running";
           }
         }
       }
     } catch {
-      if (claim.attempts >= 6) result = "failed";
+      if (claim.attempts >= 6) {
+        if (claim.spec.kind === "reminder") result = "failed";
+        else {
+          // If Vault itself is temporarily unavailable, retain the pending
+          // occurrence and retry finalization, not a new Workflow launch.
+          try {
+            result = await finishLaunch();
+          } catch {}
+        }
+      }
     }
     await this.ctx.storage.transaction(async (tx) => {
       const state = await this.read(tx),

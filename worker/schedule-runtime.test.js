@@ -8,20 +8,45 @@ test(
   { timeout: 20000 },
   async () => {
     const fixture = `
-  import {DurableObject} from "cloudflare:workers";
-  export {ScheduleOwner} from "./schedules.js";
-  export class Vault extends DurableObject {
-    async taskEvent(id, seq, event, status) {
-      if (seq === 0 && event.goal === 'fixture temporarily failing') throw Error('fixture transient');
-      const key = 'result:'+id+':'+seq;
-      if (!await this.ctx.storage.get(key)) await this.ctx.storage.put(key,{event,status});
-      return true;
+  import {Vault as BaseVault} from "./vault.js";
+  import {ScheduleOwner as BaseSchedule} from "./schedules.js";
+  export class ScheduleOwner extends BaseSchedule {
+    async exhaust(owner, id) {
+      const run = await this.ctx.storage.transaction(async tx => {
+        const state = await this.read(tx);
+        const s = state.items.find(x => x.id === id);
+        if (!s?.pending) throw Error('fixture has no pending attempt');
+        s.pending.attempts = 5;
+        await this.save(tx,state);
+        return s.pending.id;
+      });
+      await this.dispatch({owner,id,run});
+      return run;
     }
-    async results(){ return [...(await this.ctx.storage.list({prefix:'result:'})).values()]; }
+  }
+  export class Vault extends BaseVault {
+    async taskEvent(id,seq,event,status,scheduled,expectedSeq) {
+      if (seq === 0 && event.goal === 'fixture temporarily failing') throw Error('fixture transient');
+      return super.taskEvent(id,seq,event,status,scheduled,expectedSeq);
+    }
+    async results() {
+      return Promise.all((await this.taskIndex()).map(row => this.task(row.id)));
+    }
   }
   export default { async fetch(req,env) {
     const {owner,body}=await req.json();
-    const x=body.op==='results' ? await env.VAULT.getByName(owner).results() : await env.SCHEDULES.getByName(owner).manage(owner,body);
+    const vault=env.VAULT.getByName(owner);
+    const scheduler=env.SCHEDULES.getByName(owner);
+    const x=body.op==='results' ? await vault.results()
+      : body.op==='exhaust' ? await scheduler.exhaust(owner,body.id)
+      : body.op==='check-fence' ? await (async()=>{
+          const id=crypto.randomUUID();
+          await vault.reserveScheduledJob(id,{kind:'user',goal:'progressed'});
+          await vault.taskEvent(id,1,{kind:'tool',tool:'search'});
+          const failed=await vault.failScheduledLaunch(id);
+          return {failed,status:(await vault.taskStatus(id)).status};
+        })()
+      : await scheduler.manage(owner,body);
     return Response.json(x);
   }};
   `;
@@ -81,14 +106,32 @@ test(
         operationId: "fixture-create-2",
         spec: { ...request.spec, goal: "fixture temporarily failing" },
       });
+      assert.equal((await post("owner-b", { op: "list" })).items.length, 0);
+      const job = await post("owner-b", {
+        ...request,
+        operationId: "job-fails",
+        spec: { ...request.spec, kind: "job", goal: "fixture job" },
+      });
       const duplicate = await post("owner-a", request);
       assert.equal(created.changed, duplicate.changed);
-      assert.equal((await post("owner-b", { op: "list" })).items.length, 0);
+      assert.equal((await post("owner-b", { op: "list" })).items.length, 1);
       await new Promise((r) => setTimeout(r, 4500));
       const rows = await post("owner-a", { op: "results" });
-      assert.equal(rows.length, 2);
-      assert.equal(rows[1].status, "complete");
-      assert.equal((await post("owner-b", { op: "results" })).length, 0);
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].status, "complete");
+      const running = await post("owner-b", { op: "results" });
+      assert.equal(running.length, 1);
+      assert.equal(running[0].status, "running");
+      await post("owner-b", { op: "exhaust", id: job.changed });
+      const failed = await post("owner-b", { op: "results" });
+      assert.equal(failed[0].status, "failed");
+      const exhausted = await post("owner-b", { op: "list" });
+      assert.equal(exhausted.items[0].last.status, "failed");
+      assert.equal(exhausted.items[0].pending, null);
+      assert.deepEqual(await post("owner-b", { op: "check-fence" }), {
+        failed: false,
+        status: "running",
+      });
       const read = await post("owner-a", { op: "list" });
       assert.equal(read.items[0].status, "complete");
       assert.equal(read.items[0].last.status, "complete");
