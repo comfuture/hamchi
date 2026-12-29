@@ -215,3 +215,5 @@ npx wrangler deploy --config wrangler.paid.generated.jsonc
 (cd mobile && flutter analyze && flutter test)
 (cd worker && npm test && npm run prepare:shell && npm run check:shell)
 ```
+
+- [Scheduled reminders and public research (pilot)](docs/schedules.md)

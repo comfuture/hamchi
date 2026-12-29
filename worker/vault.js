@@ -161,7 +161,7 @@ export class Vault extends DurableObject {
     });
   }
   // A separate namespace, with one authenticated ciphertext per log event.
-  async taskEvent(id, seq, event, status = "running") {
+  async taskEvent(id, seq, event, status = "running", scheduled = false) {
     const head = "task:" + id;
     const name = "log:" + id + ":" + String(seq).padStart(3, "0");
     const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -173,6 +173,23 @@ export class Vault extends DurableObject {
     );
     return this.ctx.storage.transaction(async (tx) => {
       const prior = await tx.get(head);
+      if (scheduled && prior) return true;
+      if (scheduled) {
+        const today = new Date().toISOString().slice(0, 10);
+        const k = "usage:new_job";
+        let u = await tx.get(k);
+        if (u?.day !== today) u = { day: today, count: 0 };
+        const scheduledKey = "usage:scheduled_job";
+        let scheduledUsage = await tx.get(scheduledKey);
+        if (scheduledUsage?.day !== today)
+          scheduledUsage = { day: today, count: 0 };
+        if (u.count >= 10 || scheduledUsage.count >= 5) return false;
+        await tx.put(scheduledKey, {
+          ...scheduledUsage,
+          count: scheduledUsage.count + 1,
+        });
+        await tx.put(k, { ...u, count: u.count + 1 });
+      }
       if ((!prior && seq !== 0) || (prior && prior.status !== "running"))
         return false;
       if (prior && seq <= prior.seq) return true;
@@ -192,6 +209,15 @@ export class Vault extends DurableObject {
       });
       return true;
     });
+  }
+  async reserveScheduledJob(id, event) {
+    return this.taskEvent(id, 0, event, "running", true);
+  }
+  async scheduledPlayAllowed() {
+    return Boolean(
+      this.env.PLAY_INTEGRITY_SERVICE_ACCOUNT &&
+      (await this.ctx.storage.get("play-enrolled")),
+    );
   }
   async task(id, after = -1) {
     const meta = await this.ctx.storage.get("task:" + id);
