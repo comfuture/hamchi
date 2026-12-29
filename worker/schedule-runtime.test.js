@@ -11,6 +11,17 @@ test(
   import {Vault as BaseVault} from "./vault.js";
   import {ScheduleOwner as BaseSchedule} from "./schedules.js";
   export class ScheduleOwner extends BaseSchedule {
+    async wakeDeleted(id) {
+      await this.ctx.storage.transaction(async tx=>{
+        const state=await this.read(tx);
+        const s=state.items.find(x=>x.id===id);
+        if(s?.status!=="deleted" || !s.pending?.claimed) throw Error("fixture missing hidden cleanup");
+        s.pending.retryAt=Date.now();
+        await this.save(tx,state);
+      });
+      await this.alarm();
+      return (await this.read(this.ctx.storage)).items.some(x=>x.id===id);
+    }
     async exhaust(owner, id) {
       const run = await this.ctx.storage.transaction(async tx => {
         const state = await this.read(tx);
@@ -39,6 +50,7 @@ test(
     const scheduler=env.SCHEDULES.getByName(owner);
     const x=body.op==='results' ? await vault.results()
       : body.op==='exhaust' ? await scheduler.exhaust(owner,body.id)
+      : body.op==='wake-deleted' ? await scheduler.wakeDeleted(body.id)
       : body.op==='check-fence' ? await (async()=>{
           const id=crypto.randomUUID();
           await vault.reserveScheduledJob(id,{kind:'user',goal:'progressed'});
@@ -112,19 +124,43 @@ test(
         operationId: "job-fails",
         spec: { ...request.spec, kind: "job", goal: "fixture job" },
       });
+      const deleted = await post("owner-b", {
+        ...request,
+        operationId: "job-delete",
+        spec: { ...request.spec, kind: "job", goal: "deleted job" },
+      });
       const duplicate = await post("owner-a", request);
       assert.equal(created.changed, duplicate.changed);
-      assert.equal((await post("owner-b", { op: "list" })).items.length, 1);
+      assert.equal((await post("owner-b", { op: "list" })).items.length, 2);
       await new Promise((r) => setTimeout(r, 4500));
       const rows = await post("owner-a", { op: "results" });
       assert.equal(rows.length, 1);
       assert.equal(rows[0].status, "complete");
       const running = await post("owner-b", { op: "results" });
-      assert.equal(running.length, 1);
-      assert.equal(running[0].status, "running");
+      assert.equal(running.length, 2);
+      assert.ok(running.every((row) => row.status === "running"));
       await post("owner-b", { op: "exhaust", id: job.changed });
       const failed = await post("owner-b", { op: "results" });
-      assert.equal(failed[0].status, "failed");
+      assert.equal(failed.filter((row) => row.status === "failed").length, 1);
+      // The second job already reserved a Vault entry; deletion removes it
+      // from the visible list but must keep its eventual cleanup.
+      await post("owner-b", {
+        op: "delete",
+        id: deleted.changed,
+        revision: 1,
+        operationId: "delete-pending-job",
+      });
+      assert.equal((await post("owner-b", { op: "list" })).items.length, 1);
+      assert.equal(
+        await post("owner-b", { op: "wake-deleted", id: deleted.changed }),
+        false,
+        "cleanup alarm removes hidden tombstone",
+      );
+      const afterDelete = await post("owner-b", { op: "results" });
+      assert.equal(
+        afterDelete.filter((row) => row.status === "failed").length,
+        2,
+      );
       const exhausted = await post("owner-b", { op: "list" });
       assert.equal(exhausted.items[0].last.status, "failed");
       assert.equal(exhausted.items[0].pending, null);

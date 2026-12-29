@@ -26,7 +26,7 @@ are resolved by the server. This is not a general-purpose cron interface.
   is persisted before dispatch; a stable occurrence ID is reused on retries.
 * A missed occurrence over one hour old is skipped rather than replaying the
   backlog. Jobs do not overlap; pausing/deleting prevents future launches but
-  does not promise to cancel a run already claimed. Job results can be read
+  does not promise to cancel a run already claimed. Deleting a schedule hides it immediately and retains only a bounded pending cleanup record until an unconfirmed launch is finalized. Job results can be read
   in the existing task archive. Push delivery uses the existing optional FCM
   completion path; the saved result is authoritative.
 * The reminder path produces a durable task result without a model, Workflow

@@ -77,14 +77,16 @@ export class ScheduleOwner extends DurableObject {
       state.owner = owner;
       const now = Date.now();
       const view = () => ({
-        items: state.items.map(({ pending, ...s }) => ({
-          ...s,
-          upcoming:
-            s.status === "active"
-              ? upcoming(s.spec, Math.max(now - 1, s.nextAt - 1), s.remaining)
-              : [],
-          pending: pending?.id ?? null,
-        })),
+        items: state.items
+          .filter((s) => s.status !== "deleted")
+          .map(({ pending, ...s }) => ({
+            ...s,
+            upcoming:
+              s.status === "active"
+                ? upcoming(s.spec, Math.max(now - 1, s.nextAt - 1), s.remaining)
+                : [],
+            pending: pending?.id ?? null,
+          })),
       });
       if (body.op === "list") {
         if (
@@ -124,12 +126,18 @@ export class ScheduleOwner extends DurableObject {
         });
       } else {
         const s = state.items.find((x) => x.id === body.id);
-        if (!s || s.revision !== body.revision) throw Error("schedule changed");
+        if (!s || s.status === "deleted" || s.revision !== body.revision)
+          throw Error("schedule changed");
         changed = s.id;
         s.revision++;
         // A claimed occurrence is already in flight. Preserve its ledger; do not pretend to cancel.
         if (body.op === "delete") {
-          state.items = state.items.filter((x) => x !== s);
+          // Hide the schedule immediately, but do not lose a claimed
+          // occurrence whose Vault reservation might still need termination.
+          if (s.pending?.claimed) {
+            s.status = "deleted";
+            s.nextAt = null;
+          } else state.items = state.items.filter((x) => x !== s);
         } else if (body.op === "pause") {
           s.status = "paused";
           s.nextAt = null;
@@ -244,7 +252,11 @@ export class ScheduleOwner extends DurableObject {
       s.pending.spec ??= s.spec;
       s.pending.attempts++;
       await this.save(tx, state);
-      return { spec: s.pending.spec, attempts: s.pending.attempts };
+      return {
+        spec: s.pending.spec,
+        attempts: s.pending.attempts,
+        deleted: s.status === "deleted",
+      };
     });
     if (!claim) return;
     // A global disable must be enforced at execution as well as enqueue.
@@ -261,7 +273,9 @@ export class ScheduleOwner extends DurableObject {
       return (await vault.taskStatus(run))?.status ?? "failed";
     };
     try {
-      if (
+      if (claim.deleted) {
+        result = await finishLaunch();
+      } else if (
         !Object.values(JSON.parse(this.env.DEVICE_ALLOWLIST || "{}")).includes(
           owner,
         ) &&
@@ -273,6 +287,8 @@ export class ScheduleOwner extends DurableObject {
           (await vault.taskStatus(run))?.status === "running"
         )
           result = await finishLaunch();
+      } else if (claim.attempts > 6) {
+        result = await finishLaunch();
       } else if (claim.spec.kind === "reminder") {
         await vault.taskEvent(run, 0, {
           kind: "user",
@@ -291,8 +307,6 @@ export class ScheduleOwner extends DurableObject {
             () => {},
           );
         result = "complete";
-      } else if (claim.attempts > 6) {
-        result = await finishLaunch();
       } else {
         const prior = await vault.taskStatus(run);
         if (prior && prior.status !== "running") {
@@ -331,15 +345,12 @@ export class ScheduleOwner extends DurableObject {
         }
       }
     } catch {
-      if (claim.attempts >= 6) {
-        if (claim.spec.kind === "reminder") result = "failed";
-        else {
-          // If Vault itself is temporarily unavailable, retain the pending
-          // occurrence and retry finalization, not a new Workflow launch.
-          try {
-            result = await finishLaunch();
-          } catch {}
-        }
+      if (claim.deleted || claim.attempts >= 6) {
+        // If Vault itself is temporarily unavailable, retain the pending
+        // occurrence and retry finalization, not a new launch.
+        try {
+          result = await finishLaunch();
+        } catch {}
       }
     }
     await this.ctx.storage.transaction(async (tx) => {
@@ -347,8 +358,12 @@ export class ScheduleOwner extends DurableObject {
         s = state.items.find((x) => x.id === id);
       if (!s || s.pending?.id !== run) return;
       if (result) {
-        s.last = { id: run, due: s.pending.due, status: result };
-        delete s.pending;
+        if (s.status === "deleted")
+          state.items = state.items.filter((item) => item !== s);
+        else {
+          s.last = { id: run, due: s.pending.due, status: result };
+          delete s.pending;
+        }
       } else
         s.pending.retryAt =
           Date.now() + Math.min(3600000, 30000 * 2 ** claim.attempts);
