@@ -481,3 +481,76 @@ test("verbs or identifiers inside code/explanation requests do not force executi
     true,
   );
 });
+
+test("descriptive Korean execution clause stays direct and inline-code-only imperative is explicit", async () => {
+  const explanation =
+    "이 Python 코드가 실행하고 나서 어떤 순서로 동작하는지 설명해 주세요";
+  assert.equal(explicitCodeRequest(explanation), false);
+  let f = fixture({ workload: "direct", steps: [], answer: "설명입니다" });
+  delete f.env.CODE_EXECUTION_ENABLED;
+  const direct = await chat(f.env, body(explanation), undefined, "owner");
+  assert.equal(direct.text, "설명입니다");
+  assert.equal(f.sandboxCalls.length, 0);
+  const explicit = "Run `print(42)`";
+  assert.equal(explicitCodeRequest(explicit), true);
+  f = fixture({ workload: "direct", steps: [], answer: "speculative" });
+  const run = await chat(
+    f.env,
+    body(explicit),
+    () => assert.fail("speculative delta"),
+    "owner",
+  );
+  assert.equal(run.execution.status, "complete");
+  assert.equal(f.sandboxCalls.length, 2);
+});
+
+test("quoted search/verify text in supplied code cannot turn a prior result explanation into another execution", async () => {
+  const request =
+    '아까 코드 실행한 결과 설명해 줘\n```js\nexport function main() { return "search"; }\n```';
+  const f = fixture();
+  const run = f.env.AI.gateway().run;
+  f.env.AI.gateway = () => ({
+    async run(requests) {
+      if (
+        requests[0].query.input[0].content.includes("사용자가 이미 확인한 결과")
+      )
+        return Response.json({
+          status: "completed",
+          output: [
+            { content: [{ type: "output_text", text: "기존 결과 설명" }] },
+          ],
+        });
+      return run(requests);
+    },
+  });
+  const got = await chat(f.env, body(request), undefined, "owner");
+  assert.equal(got.text, "기존 결과 설명");
+  assert.equal(f.sandboxCalls.length, 0);
+  assert.equal(f.limits.length, 0);
+});
+
+test("missing, unknown and contradictory code workloads fail closed even for explicit execution requests", async () => {
+  for (const workload of [undefined, null, "invalid", "direct"]) {
+    const f = fixture({ workload, steps: [{ type: "code" }] });
+    const got = await chat(f.env, body(), undefined, "owner");
+    assert.match(got.text, /실제 작업을 시작하지 않았어요/);
+    assert.equal(f.sandboxCalls.length, 0);
+    assert.equal(f.limits.length, 0);
+  }
+  for (const workload of [undefined, null, "invalid"]) {
+    const f = fixture({ workload, steps: [], answer: "speculative" });
+    const got = await chat(f.env, body(), undefined, "owner");
+    assert.match(got.text, /실제 작업을 시작하지 않았어요/);
+    assert.equal(f.sandboxCalls.length, 0);
+    assert.equal(f.limits.length, 0);
+  }
+  const f = fixture({
+    workload: "single",
+    steps: [{ type: "code" }, { type: "read" }],
+  });
+  assert.match(
+    (await chat(f.env, body(), undefined, "owner")).text,
+    /실제 작업을 시작하지 않았어요/,
+  );
+  assert.equal(f.sandboxCalls.length, 0);
+});
