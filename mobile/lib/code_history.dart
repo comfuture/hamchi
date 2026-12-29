@@ -23,7 +23,15 @@ CodeHistoryDisplay codeHistoryDisplay(Object? input, Object? recordedLanguage) {
         'python' => _pythonBody(source),
         _ => null,
       };
-      return CodeHistoryDisplay(language, body ?? source);
+      // Only a safely isolated main wrapper may lose its return keyword.
+      // Everything else remains verbatim, including helper declarations.
+      return CodeHistoryDisplay(
+        language,
+        body == null
+            ? source
+            : _singleReturn(body, python: language.toLowerCase() == 'python') ??
+                  body,
+      );
     }
   } catch (_) {
     // Do not render the raw JSON envelope or its input data when decoding fails.
@@ -85,6 +93,37 @@ String _withoutBoundaryLines(String body) {
       .replaceFirst(RegExp(r'\r?\n[\t ]*$'), '');
 }
 
+/// Compact a sole return statement, never another statement or a bare return.
+String? _singleReturn(String body, {required bool python}) {
+  final match = RegExp(r'^\s*return(?:[ \t]+|(?=[([{]))').firstMatch(body);
+  if (match == null) return null;
+  var expression = body.substring(match.end).trimRight();
+  // JS return followed by a line terminator means an empty return (ASI).
+  if (expression.isEmpty ||
+      expression.startsWith(RegExp(r'[\r\n\u2028\u2029]'))) {
+    return null;
+  }
+  if (python &&
+      (expression.contains(RegExp(r'[\r\n#]')) ||
+          expression.contains('"""') ||
+          expression.contains("'''"))) {
+    // A Python multiline expression/string or comment needs a language parser.
+    return null;
+  }
+  if (expression.endsWith(';')) {
+    expression = expression.substring(0, expression.length - 1).trimRight();
+  }
+  if (expression.isEmpty) return null;
+  // Scan a synthetic outer delimiter; a top-level semicolon, comment or
+  // newline could separate statements. Nested expressions and literal
+  // content are skipped by the existing scanner, never reserialized.
+  final wrapped = '($expression)';
+  if (_balancedEnd(wrapped, 0, singleExpression: true) != wrapped.length) {
+    return null;
+  }
+  return expression;
+}
+
 int _skipSpace(String s, int i) {
   while (i < s.length && s[i].trim().isEmpty) {
     i++;
@@ -116,7 +155,12 @@ enum _BeforeSlash { expression, atom, ambiguous }
 
 /// Returns the offset after a matching delimiter or null if ambiguous.
 /// Handles string/comment/regex/template delimiters without modifying text.
-int? _balancedEnd(String s, int start, [int recursion = 0]) {
+int? _balancedEnd(
+  String s,
+  int start, {
+  int recursion = 0,
+  bool singleExpression = false,
+}) {
   if (recursion > 24) return null;
   final closing = _pairs[s[start]];
   if (closing == null) return null;
@@ -127,6 +171,17 @@ int? _balancedEnd(String s, int start, [int recursion = 0]) {
   var i = start + 1;
   while (i < s.length) {
     final c = s[i];
+    if (singleExpression &&
+        stack.length == 1 &&
+        (c == ';' ||
+            c == '\n' ||
+            c == '\r' ||
+            c == '\u2028' ||
+            c == '\u2029' ||
+            s.startsWith('//', i) ||
+            s.startsWith('/*', i))) {
+      return null;
+    }
     if (c.trim().isEmpty) {
       lineBreak |= c == '\n' || c == '\r';
       i++;
@@ -224,7 +279,7 @@ int? _templateEnd(String s, int start, int recursion) {
     } else if (s[i] == '`') {
       return i + 1;
     } else if (s.startsWith(r'${', i)) {
-      final end = _balancedEnd(s, i + 1, recursion);
+      final end = _balancedEnd(s, i + 1, recursion: recursion);
       if (end == null) return null;
       i = end;
     } else {

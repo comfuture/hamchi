@@ -101,6 +101,137 @@ void main() {
     );
   });
 
+  test('single return exposes only the exact expression', () {
+    for (final language in ['javascript', 'typescript']) {
+      for (final expression in [
+        '42',
+        'Array.from({length: 9}, (_, i) => Array.from({length: 9}, (_, j) => (i + 1) * (j + 1)))',
+        r'"return ; {}"',
+        r'/[;{}]/g.test("}")',
+        '42 / 2',
+      ]) {
+        final source = 'export function main(input) { return $expression; }';
+        expect(
+          codeHistoryDisplay(_input(language, source), language).source,
+          expression,
+        );
+      }
+    }
+    const multiLine =
+        'Array.from(\n  {length: 9},\n  (_, i) => { return i + 1; }\n)';
+    expect(
+      codeHistoryDisplay(
+        _input('javascript', 'export function main() { return $multiLine; }'),
+        null,
+      ).source,
+      multiLine,
+    );
+    const template = r'''`line
+  ${1 + 2}`''';
+    expect(
+      codeHistoryDisplay(
+        _input('javascript', 'export function main() { return $template; }'),
+        null,
+      ).source,
+      template,
+    );
+    expect(
+      codeHistoryDisplay(
+        _input('javascript', 'export function main() { return(42); }'),
+        null,
+      ).source,
+      '(42)',
+    );
+    expect(
+      codeHistoryDisplay(
+        _input('python', 'def main(input):\n    return 42\n'),
+        null,
+      ).source,
+      '42',
+    );
+    expect(
+      codeHistoryDisplay(
+        _input('python', 'def main(input):\n    return {"name": "return ;"}\n'),
+        null,
+      ).source,
+      '{"name": "return ;"}',
+    );
+  });
+
+  test(
+    'retain returns if there is another statement, ASI, or ambiguous comment',
+    () {
+      for (final body in [
+        '  const x=42; return x;',
+        '  if (input) return 42; return 0;',
+        '  return 42; sideEffect();',
+        '  return 42\n  sideEffect()',
+        '  return\n  42;',
+        '  return /* meaning */ 42;',
+        '  return 42; // keep this comment',
+        '  // note\n  return 42;',
+        '  return;',
+        '  return 42;;',
+      ]) {
+        expect(
+          codeHistoryDisplay(
+            _input('javascript', 'export function main(input) {\n$body\n}'),
+            null,
+          ).source,
+          body,
+        );
+      }
+      for (final body in [
+        '    return 42; another()',
+        '    return 42 # note',
+        '    return 42\n    another()',
+        '    if input: return 42',
+      ]) {
+        expect(
+          codeHistoryDisplay(
+            _input('python', 'def main(input):\n$body\n'),
+            null,
+          ).source,
+          body,
+        );
+      }
+      const source =
+          'export function main(input) { return helper(input); }\nfunction helper(x) { return x; }';
+      expect(
+        codeHistoryDisplay(_input('javascript', source), null).source,
+        source,
+      );
+    },
+  );
+
+  testWidgets(
+    'job history shows exact 42 as collapsed preview and expanded source',
+    (t) async {
+      const source = 'export function main(input) { return 42; }';
+      final event = <String, dynamic>{
+        'kind': 'tool',
+        'tool': 'code',
+        'language': 'javascript',
+        'summary': '계산',
+        'input': _input('javascript', source),
+        'message': '',
+      };
+      await t.pumpWidget(
+        MaterialApp(home: JobDetails(_HistoryApi(event), 'fixture')),
+      );
+      await t.pumpAndSettle();
+      expect(find.text('42'), findsOneWidget);
+      expect(find.textContaining('return 42'), findsNothing);
+      expect(find.textContaining('private_fixture'), findsNothing);
+      await t.tap(find.textContaining('코드 실행 · javascript'));
+      await t.pumpAndSettle();
+      expect(find.text('42'), findsNWidgets(2));
+      expect(find.text('fixture result'), findsOneWidget);
+      expect(find.textContaining('return 42'), findsNothing);
+      expect(event['input'], _input('javascript', source));
+    },
+  );
+
   testWidgets(
     'job history renders body in collapsed and expanded views with result and raw input intact',
     (t) async {
@@ -117,13 +248,13 @@ void main() {
       await t.pumpWidget(MaterialApp(home: JobDetails(api, 'fixture')));
       await t.pumpAndSettle();
       expect(find.textContaining('코드 실행 · javascript'), findsOneWidget);
-      expect(find.text('return {answer: 42};'), findsOneWidget);
+      expect(find.text('{answer: 42}'), findsOneWidget);
       expect(find.textContaining('export function main'), findsNothing);
       expect(find.textContaining('private_fixture'), findsNothing);
       expect(find.textContaining('fixture result'), findsNothing);
       await t.tap(find.textContaining('코드 실행 · javascript'));
       await t.pumpAndSettle();
-      expect(find.text('  return {answer: 42};'), findsOneWidget);
+      expect(find.text('{answer: 42}'), findsNWidgets(2));
       expect(find.text('fixture result'), findsOneWidget);
       expect(find.textContaining('export function main'), findsNothing);
       expect(find.textContaining('private_fixture'), findsNothing);
