@@ -273,7 +273,13 @@ export function callAction(binding, menu, choice) {
   };
 }
 
-export async function planConnector(env, entries, finalStep = false, model) {
+export async function planConnector(
+  env,
+  entries,
+  finalStep = false,
+  model,
+  effort = "low",
+) {
   const [first, ...history] = entries,
     b = first.binding;
   const results = history.filter((e) => e.kind === "result");
@@ -300,6 +306,7 @@ export async function planConnector(env, entries, finalStep = false, model) {
         finalStep,
         false,
         model,
+        effort,
       );
       if (next.tool === "finish") next.message = reason + "\n\n" + next.message;
       return next;
@@ -375,7 +382,7 @@ export async function planConnector(env, entries, finalStep = false, model) {
         }),
       },
     ],
-    "low",
+    effort,
     undefined,
     "answer",
     model,

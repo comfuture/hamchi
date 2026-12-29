@@ -2,8 +2,13 @@ import "./poppy-fixture.js"; // existing test-only cloudflare:workers shim
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chooseTaskModel, ensureTaskModel } from "./task-model.js";
-import { taskModels, textModel } from "./task-models.js";
+import { chooseTaskPolicy, ensureTaskPolicy } from "./task-model.js";
+import {
+  taskModels,
+  taskPolicy,
+  defaultTaskPolicy,
+  textModel,
+} from "./task-models.js";
 import { respond, jsonResponse } from "./openai.js";
 import { decide } from "./planner.js";
 import { planConnector } from "./connector-task.js";
@@ -33,16 +38,20 @@ function gateway(reply) {
   return { env, calls };
 }
 test("bounded classifier selects catalog IDs from enum; ordinary task context only", async () => {
-  for (const [complexity, model] of Object.entries(taskModels)) {
-    const { env, calls } = gateway(JSON.stringify({ complexity }));
-    const selected = await chooseTaskModel(env, {
+  for (const [complexity, model, effort] of [
+    ["simple", taskModels.simple, "none"],
+    ["moderate", taskModels.moderate, "medium"],
+    ["complex", taskModels.complex, "xhigh"],
+  ]) {
+    const { env, calls } = gateway(JSON.stringify({ complexity, effort }));
+    const selected = await chooseTaskPolicy(env, {
       message: "a complex goal",
       goal: "use prior results",
       instructions: "private preference",
       skill: { name: "secret" },
       binding: { kind: "api", origin: "secret", label: "private" },
     });
-    assert.equal(selected, model);
+    assert.deepEqual(selected, { model, effort });
     assert.equal(calls.length, 1);
     const req = calls[0].query;
     assert.equal(req.model, textModel);
@@ -53,6 +62,13 @@ test("bounded classifier selects catalog IDs from enum; ordinary task context on
       "moderate",
       "complex",
     ]);
+    assert.deepEqual(req.text.format.schema.properties.effort.enum, [
+      "none",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+    ]);
     assert.equal(req.text.format.strict, true);
     assert.equal(req.tools, undefined);
     assert.deepEqual(JSON.parse(req.input[1].content), {
@@ -62,63 +78,76 @@ test("bounded classifier selects catalog IDs from enum; ordinary task context on
     assert.doesNotMatch(JSON.stringify(req.input), /private preference|secret/);
   }
 });
-test("invalid or failing selection is Terra with no paid retry or auth escalation", async () => {
+test("invalid or incompatible selection falls back to Terra low without paid retry", async () => {
   for (const reply of [
     "not json",
-    '{"complexity":"gpt-6.3-astra"}',
-    '{"complexity":"__proto__"}',
-    '{"complexity":"complex","unexpected":true}',
+    '{"complexity":"gpt-6.3-astra","effort":"low"}',
+    '{"complexity":"__proto__","effort":"low"}',
+    '{"complexity":"complex","effort":"max"}',
+    '{"complexity":"complex","effort":"none"}',
+    '{"complexity":"moderate","effort":"xhigh"}',
+    '{"complexity":"simple","effort":"high"}',
+    '{"complexity":"complex","effort":"high","extra":true}',
+    '{"complexity":"moderate"}',
     () => new Response("error", { status: 403 }),
   ]) {
     const { env, calls } = gateway(reply);
-    assert.equal(await chooseTaskModel(env, { message: "goal" }), textModel);
+    assert.deepEqual(
+      await chooseTaskPolicy(env, { message: "goal" }),
+      defaultTaskPolicy,
+    );
     assert.equal(calls.length, 1);
   }
-  const { env, calls } = gateway('{"complexity":"complex"}');
-  assert.equal(
-    await chooseTaskModel(env, {
+  const { env, calls } = gateway('{"complexity":"complex","effort":"high"}');
+  assert.deepEqual(
+    await chooseTaskPolicy(env, {
       message: "request",
       binding: { kind: "poppy" },
     }),
-    textModel,
+    defaultTaskPolicy,
   );
-  assert.equal(await chooseTaskModel(env, {}), textModel);
+  assert.deepEqual(await chooseTaskPolicy(env, {}), defaultTaskPolicy);
   assert.deepEqual(calls, []);
+  assert.deepEqual(taskPolicy(taskModels.complex, "medium"), {
+    model: taskModels.complex,
+    effort: "medium",
+  });
+  assert.deepEqual(taskPolicy(taskModels.moderate, "low"), {
+    model: taskModels.moderate,
+    effort: "low",
+  });
 });
-test("new job selects once; persisted selection is authoritative and legacy jobs do not reclassify", async () => {
-  const { env, calls } = gateway('{"complexity":"complex"}');
+test("new job selects once; persisted model and effort authoritative; legacy jobs do not reclassify", async () => {
+  const { env, calls } = gateway('{"complexity":"complex","effort":"high"}');
   const log = {
     id: "job",
     seq: 0,
     entries: [{ message: "difficult task", modelRouting: true }],
   };
+  const frozen = { model: taskModels.moderate, effort: "medium" };
   const vault = {
-    selectTaskModel: async (id, model) => {
+    selectTaskPolicy: async (id, model, effort) => {
       assert.equal(id, "job");
       assert.equal(model, taskModels.complex);
-      return taskModels.moderate;
+      assert.equal(effort, "high");
+      return frozen;
     },
   };
-  assert.equal(await ensureTaskModel(env, vault, log), taskModels.moderate);
-  // Concurrent writer or retry has already frozen the different selection.
-  assert.equal(
-    await ensureTaskModel(env, vault, {
-      ...log,
-      model: taskModels.moderate,
-      seq: 2,
-    }),
-    taskModels.moderate,
+  assert.deepEqual(await ensureTaskPolicy(env, vault, log), frozen);
+  assert.deepEqual(
+    await ensureTaskPolicy(env, vault, { ...log, ...frozen, seq: 2 }),
+    frozen,
   );
-  assert.equal(
-    await ensureTaskModel(env, vault, {
+  assert.deepEqual(
+    await ensureTaskPolicy(env, vault, {
       ...log,
       entries: [{ message: "legacy" }],
     }),
-    textModel,
+    defaultTaskPolicy,
   );
-  assert.equal(
-    await ensureTaskModel(env, vault, { ...log, seq: 2 }),
-    textModel,
+  assert.deepEqual(
+    await ensureTaskPolicy(env, vault, { ...log, seq: 2 }),
+    defaultTaskPolicy,
   );
   assert.equal(calls.length, 1);
 });
@@ -129,9 +158,12 @@ test("public planner, final connector answer and connector public fallback prese
       return completion('{"tool":"finish","message":"done"}');
     return completion('{"name":"finish","answer":"done"}');
   });
-  for (const model of [taskModels.moderate, taskModels.complex]) {
+  for (const [model, effort] of [
+    [taskModels.moderate, "medium"],
+    [taskModels.complex, "xhigh"],
+  ]) {
     assert.equal(
-      (await decide(env, [first], true, false, model)).message,
+      (await decide(env, [first], true, false, model, effort)).message,
       "done",
     );
     const bound = {
@@ -145,6 +177,7 @@ test("public planner, final connector answer and connector public fallback prese
           [bound, { kind: "result", output: "confirmed" }],
           false,
           model,
+          effort,
         )
       ).message,
       "done",
@@ -168,6 +201,7 @@ test("public planner, final connector answer and connector public fallback prese
           ],
           true,
           model,
+          effort,
         )
       ).message,
       /done/,
@@ -181,15 +215,23 @@ test("public planner, final connector answer and connector public fallback prese
     ],
   );
   assert.ok(calls.every((c) => c.query.max_output_tokens === 4096));
+  assert.deepEqual(
+    calls.map((c) => c.query.reasoning.effort),
+    [...Array(3).fill("medium"), ...Array(3).fill("xhigh")],
+  );
 });
 test("ordinary callers retain Terra and arbitrary provider model strings cannot be dispatched", async () => {
   const { env, calls } = gateway("{}");
   await respond(env, []);
   await jsonResponse(env, []);
   await respond(env, [], { model: "arbitrary-expensive-model" });
+  await respond(env, [], {
+    model: taskModels.moderate,
+    reasoning: { effort: "none" },
+  });
   assert.deepEqual(
     calls.map((c) => c.query.model),
-    [textModel, textModel, textModel],
+    [textModel, textModel, textModel, textModel],
   );
 });
 
@@ -199,7 +241,7 @@ test("actual AgentJob selection, shell step and final planner use persisted mode
     let planCalls = 0;
     const { env, calls } = gateway((req) => {
       if (req.query.text.format.name === "task_complexity")
-        return completion('{"complexity":"moderate"}');
+        return completion('{"complexity":"moderate","effort":"medium"}');
       planCalls++;
       if (denied) return new Response("denied", { status: 403 });
       return completion(
@@ -210,6 +252,7 @@ test("actual AgentJob selection, shell step and final planner use persisted mode
     });
     let id,
       model,
+      effort,
       status = "running",
       payload;
     const entries = [];
@@ -224,12 +267,15 @@ test("actual AgentJob selection, shell step and final planner use persisted mode
         id,
         status,
         model,
+        effort,
         seq: entries.length - 1,
         entries: entries.slice(after + 1),
       }),
-      selectTaskModel: async (i, chosen) => {
+      selectTaskPolicy: async (i, chosen, requestedEffort) => {
         assert.equal(i, id);
-        return (model ??= chosen);
+        model ??= chosen;
+        effort ??= requestedEffort;
+        return { model, effort };
       },
     };
     env.VAULT = { getByName: () => vault };
@@ -259,6 +305,10 @@ test("actual AgentJob selection, shell step and final planner use persisted mode
       },
     );
     assert.equal(model, taskModels.moderate);
+    assert.equal(effort, "medium");
+    assert.ok(
+      calls.slice(1).every((c) => c.query.reasoning.effort === "medium"),
+    );
     assert.equal(status, denied ? "failed" : "complete");
     assert.deepEqual(
       calls.map((c) => c.query.model),

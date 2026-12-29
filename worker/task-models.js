@@ -6,6 +6,26 @@ export const taskModels = Object.freeze({
   moderate: "gpt-6.2-sol",
   complex: "gpt-6.3-astra",
 });
-export function taskTextModel(value) {
-  return Object.values(taskModels).includes(value) ? value : textModel;
+
+// Conservative subset of the provider's supported effort values. Allow the
+// classifier to choose effort independently within model-compatible pairs.
+// In particular none is Terra-only and xhigh is reserved for Astra.
+export const taskEfforts = Object.freeze({
+  [taskModels.simple]: Object.freeze(["none", "low", "medium"]),
+  [taskModels.moderate]: Object.freeze(["low", "medium", "high"]),
+  [taskModels.complex]: Object.freeze(["low", "medium", "high", "xhigh"]),
+});
+export const defaultTaskPolicy = Object.freeze({
+  model: textModel,
+  effort: "low",
+});
+export function taskPolicy(model, effort) {
+  if (
+    typeof model !== "string" ||
+    typeof effort !== "string" ||
+    !Object.hasOwn(taskEfforts, model) ||
+    !taskEfforts[model].includes(effort)
+  )
+    return defaultTaskPolicy;
+  return { model, effort };
 }
