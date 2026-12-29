@@ -128,7 +128,7 @@ export async function decide(
         content:
           prompt +
           (enabled
-            ? " code 도구가 사용 가능합니다. 순수 계산·JSON·CSV·텍스트 변환에는 셸 대신 code를 우선하고 네트워크·파일·패키지 작업은 shell을 사용하세요. input은 JSON 문자열 {language: javascript|typescript|python, source: 코드, input: 명시적인 JSON 데이터} 입니다. JS/TS는 export function main(input), Python은 def main(input): 를 정의하고 JSON 가능한 값을 반환하세요. 코드에는 비밀이나 개인 정보를 넣지 마세요. JS가 빠르므로 우선 사용하고, Python 요청에는 Python을 사용하세요. 가져온 외부 데이터를 source에 넣지 마세요."
+            ? " code 도구가 사용 가능합니다. 순수 계산·JSON·CSV·텍스트 변환에는 셸 대신 code를 우선하고 네트워크·파일·패키지 작업은 shell을 사용하세요. input은 JSON 문자열 {language: javascript|typescript|python, source: 코드, input: 명시적인 JSON 데이터} 입니다. JS/TS는 동기 export function main(input), Python은 def main(input): 를 정의하고 JSON 가능한 값을 반환하세요. 코드에는 비밀이나 개인 정보를 넣지 마세요. JS가 빠르므로 우선 사용하고, Python 요청에는 Python을 사용하세요. 가져온 외부 데이터를 source에 넣지 마세요."
             : "") +
           " 실행 이력의 성공한 결과로만 실제 실행했다고 보고하세요. 계획, 제안, 실패를 실행 성공이나 재시도로 표현하지 마세요." +
           (fallback

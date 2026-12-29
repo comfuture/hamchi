@@ -181,17 +181,39 @@ npx wrangler secret list
 
 일반 채팅에서도 실제 코드 실행 요청이나 한 번의 안전한 계산·변환이 필요한 경우 현재 응답에서 격리 코드를 실행하고 실제 결과를 함께 보여줍니다. 단순 산수·설명은 바로 답하고, 여러 외부 단계·반복·긴 실행은 /task를 붙이지 않아도 스스로 장기 작업으로 전환합니다. 이전 실행 결과가 있으면 반복하지 않으며, 즉시 실행은 한 응답에 최대 한 번입니다. 필요한 값은 최신 사용자 요청에 명시해 주세요.
 
-즉시 응답 및 장기 작업에서 순수 계산, JSON/CSV 및 텍스트 변환은 셸을 시작하지 않고 [Dynamic Workers](https://developers.cloudflare.com/dynamic-workers/)에서 JavaScript/TypeScript/Python으로 실행할 수 있습니다. TypeScript는 실행 전에 문법만 변환하며 타입 검사를 하지 않습니다. Python은 초기화 시간이 더 길 수 있습니다. 외부 네트워크, 파일, 패키지 설치가 필요한 작업은 기존 셸을 사용합니다. 코드 실행기는 데이터와 JSON 결과만 전달하며 별도의 네트워크, 환경변수 및 서비스 바인딩 없이 매번 새 격리 Worker를 생성합니다.
+즉시 응답 및 장기 작업에서 순수 계산, JSON/CSV 및 텍스트 변환은 셸을 시작하지 않고 [Dynamic Workers](https://developers.cloudflare.com/dynamic-workers/)에서 실행합니다. JavaScript/TypeScript는 고정된 QuickJS WASM 실행기에 코드와 JSON 입력을 데이터로 전달합니다. 인터프리터 버전·모듈·설정 해시로 만든 동일한 Worker ID를 사용하되, 매 요청마다 새 WASM 인스턴스와 VM 메모리/컨텍스트를 생성합니다. 입력은 별도의 환경변수, 서비스 바인딩, 네트워크 및 파일 권한 없이 전달합니다. JS/TS는 동기 `export function main(input)`의 JSON 결과를 반환해야 하며, TypeScript는 문법만 변환하고 타입 검사하지 않습니다. Promise를 반환하거나 외부 모듈을 import할 수 없습니다. Python은 기존의 새 동적 Worker 방식과 `def main(input)`을 유지하며 초기화 시간이 더 길 수 있습니다. 네트워크, 파일, 패키지 설치가 필요한 작업에는 기존 셸을 사용합니다.
 
-기본 배포 설정은 변경되지 않으며 코드 실행기는 비활성화되어 있습니다. Workers Paid에서 선택적으로 사용하려면 `worker` 디렉터리에서 다음과 같이 설정을 생성하고 내용을 검토하세요. 이 파일은 기본 설정과 동일한 리소스를 참조하므로 배포 전 계정을 반드시 확인해야 합니다.
+고정 실행기는 빌드 시 잠긴 QuickJS WASM 의존성에서 생성하며, 부모 Worker는 코드 문자열을 직접 평가하지 않습니다. 자식 Worker는 `globalOutbound: null`, 빈 환경/바인딩, CPU 250ms·하위 요청 0을 적용합니다. VM당 힙 8MiB·스택 128KiB·인터럽트 검사 제한, 자식 isolate당 동시 VM 최대 4개, 입력 코드 12KB(변환 후 20KB)·입력 데이터 8KB·JSON 결과 4KB 및 부모 호출 20초 제한이 있습니다. QuickJS 자체는 보안 감사 완료를 보장하지 않으므로 WASM 경계와 플랫폼 네트워크 격리를 함께 유지합니다. 오류는 분류된 메시지만 반환하고 코드·입력·실제 예외를 운영 로그에 남기지 않습니다.
+
+기본 배포에는 유료 Loader 바인딩이 없고 실행기는 비활성화되어 있습니다. Workers Paid에서 선택적으로 사용하려면 `worker` 디렉터리에서 다음과 같이 설정을 생성하고 내용을 검토하세요. 빌드가 고정 실행기 번들을 생성하며, 별도 실행기 Worker 배포는 필요하지 않습니다. 기존 배포의 환경 변수(예: 예약 기능 `SCHEDULE_ENABLED=enabled`)와 바인딩을 유지하고 계정을 반드시 확인해야 합니다.
 
 ```sh
+npm ci
+npm test # prepare:quickjs 포함
 node paid-config.mjs
-# 검토 및 유료 기능 활성화 결정 후에만:
+# 설정 검토 및 유료 기능 활성화 결정 후에만:
 npx wrangler deploy --config wrangler.paid.generated.jsonc
 ```
 
-[Dynamic Workers 요금 안내](https://developers.cloudflare.com/dynamic-workers/pricing/)의 포함 한도(월간 1,000개 고유 생성, 초과 시 추가 요금 $0.002/개/일)를 고려하여 이 배포에서는 설치별 UTC 일 5회, 전체 UTC 일 30회·UTC 월 900회의 실행 예약 한도를 적용합니다. 실패한 실행도 예약 한도를 소모하며 자동 재시도하지 않습니다. 동일 코드를 재사용해 상태나 입력이 섞이지 않도록 매번 새로운 Worker를 사용합니다. 한도는 이 배포의 자체 제한일 뿐 Cloudflare 청구 주기, 다른 Worker 사용량 및 CPU/요청 요금을 보장하지 않습니다. 설정을 다시 생성할 때 기존 환경 변수와 충돌하면 중단합니다. 비활성 배포, 오류 또는 한도 도달 시 기존 셸로 전환할 수 있습니다.
+**Hamchi 자체 실행 예약 한도** (Cloudflare 결제 한도와 별개):
+
+| 언어 | 설치별 UTC 일일 | 전체 UTC 일일 | 전체 UTC 월간 |
+| --- | ---: | ---: | ---: |
+| JavaScript / TypeScript (QuickJS) | 100 | 1,000 | 20,000 |
+| Python (native) | 10 | 30 | 900 |
+
+JS/TS와 Python의 사용량을 분리하며 Python에는 기존 native 실행의 사용 기록이 그대로 적용됩니다. 한도를 거절한 경우 언어·범위·횟수 및 다음 초기화 UTC 시각을 알립니다. 실행 예약은 실패도 포함하며 자동으로 재시도하거나 더 비싼 native JS로 전환하지 않습니다. 기존 작업 및 즉시 응답 모두 같은 제한을 사용합니다. 설정은 다음 문자열 환경 변수로 조정할 수 있습니다 (잘못되거나 범위를 벗어난 값은 안전한 기본값으로 복원하며 0으로 무제한 설정할 수 없습니다).
+
+| 환경 변수 | 기본 | 허용 범위 |
+| --- | ---: | ---: |
+| `CODE_JS_INSTALL_DAY` | 100 | 1–500 |
+| `CODE_JS_GLOBAL_DAY` | 1,000 | 1–2,000 |
+| `CODE_JS_GLOBAL_MONTH` | 20,000 | 1–30,000 |
+| `CODE_PY_INSTALL_DAY` | 10 | 1–30 |
+| `CODE_PY_GLOBAL_DAY` | 30 | 1–30 |
+| `CODE_PY_GLOBAL_MONTH` | 900 | 1–900 |
+
+[Dynamic Workers 요금 안내](https://developers.cloudflare.com/dynamic-workers/pricing/) 기준 현재 같은 ID와 같은 코드의 고정 Worker는 활성 일마다 한 번의 고유 생성으로 계산됩니다. 동일 버전이 31일 모두 호출되면 최대 31개의 worker-day 생성으로 모델링할 수 있고, 인터프리터 버전 변경 시 추가 생성될 수 있습니다. Python은 매 실행마다 생성합니다. 월간 1,000개 고유 생성 포함 한도 및 추가 $0.002/개/일, 요청·CPU·Durable Object 사용량 비용은 별도입니다. Hamchi의 한도는 UTC 기준 앱 자체 제한일 뿐 Cloudflare 청구 주기·다른 Worker 사용량·실제 청구 금액을 보장하지 않습니다. 일반 채팅에서 실행 실패 시 실제 실패를 알리며, 장기 작업에서 허용된 독립 셸 계산이 필요하면 그 결과만 사용할 수 있습니다.
 
 ### Google Play 자동 등록
 

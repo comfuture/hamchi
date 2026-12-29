@@ -21,9 +21,9 @@ The fixed Worker imports the pinned compiled WASM, then creates a fresh Emscript
 
 Initial M5 local Wrangler 4.173.1 arithmetic smoke: 42 for both languages; 42ms JS, 20ms TS HTTP turnaround. Ten subsequent requests with a fresh interpreter per request: JS median 3.9ms/max 18.1ms, TS median 3.1ms/max 4.8ms. These are local timings, not production latency or invoice measurements.
 
-## Production follow-up architecture (not implemented/enabled here)
+## Original architecture discussion (prototype only; see #44 for production implementation)
 
-A fixed interpreter receives the bounded source as *data*, not as a newly loaded Worker program. Keep it out of the main Hamchi Worker, which has credentials and service bindings.
+A fixed interpreter receives the bounded source as *data*, not as a newly loaded Worker program. Keep it out of the main Hamchi Worker, which has credentials and service bindings. Issue #44 implements Option B in the main Worker code, with separate quotas and a real hosted no-route fixture validation. This standalone fixture remains dev-only historical reference; it is not the production module.
 
 - Option A: private standard Worker, exposed only via an authenticated internal service binding (no public routes, workers.dev or preview URLs; no application credentials, bindings or persistent data). Route JS/TS there and allocate a fresh interpreter/WASM memory for each invocation. The Worker itself has a hard platform CPU limit, plus explicit JSON/size/heap/stack/interrupt constraints. A standard Worker doesn't create Dynamic Workers, so it does not incur the Dynamic Worker creation line item; normal Workers request/CPU charges still apply.
 - Option B: a disconnected Dynamic Worker with fixed trusted interpreter modules and compiled WASM, stable `.get()` ID derived solely from immutable interpreter version/config, `globalOutbound: null`, empty env, and strict limits. It would retain the platform network isolation of #35 while reusing a fixed deployment identity. Source and input travel as JSON in a synthetic request; no owner identity or secret is needed. Never cache guest VM or mutable memory across calls. Use a separate fixed worker for a different interpreter.

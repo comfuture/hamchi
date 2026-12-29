@@ -15,3 +15,5 @@ GoogleService-Info.plist
 *service-account*.json
 
 worker/wrangler.paid.generated.jsonc
+
+/worker/quickjs-payload.generated.js
