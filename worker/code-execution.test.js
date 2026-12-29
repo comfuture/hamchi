@@ -121,3 +121,41 @@ test("caps, exceptions, oversized and invalid outputs fail without retries", asy
     assert.equal(calls.length, 5);
   }
 });
+
+test("sanitized diagnostics identify failure phase without revealing provider text", async () => {
+  const marker = "private-user-data";
+  const cases = [
+    ["load", "resource_limit", "invalid resource limit subRequests"],
+    ["entrypoint", "unsupported", "operation unsupported"],
+    ["fetch", "request_transfer", "Cannot serialize Request AbortSignal"],
+    ["fetch", "unknown", "unexpected failure"],
+  ];
+  for (const [stage, reason, message] of cases) {
+    const { env, calls } = fixture();
+    let loaded = 0;
+    env.LOADER.load = () => {
+      loaded++;
+      if (stage === "load") throw Error(message + " " + marker);
+      return {
+        getEntrypoint: () => {
+          if (stage === "entrypoint") throw Error(message + " " + marker);
+          return {
+            fetch: async () => {
+              throw Error(message + " " + marker);
+            },
+          };
+        },
+      };
+    };
+    const result = await runCode(
+      env,
+      marker,
+      input("javascript", "export function main(x){return x}"),
+    );
+    assert.equal(result.failed, true);
+    assert.match(result.output, new RegExp(stage + "/" + reason));
+    assert.doesNotMatch(result.output, new RegExp(marker));
+    assert.equal(loaded, 1);
+    assert.equal(calls.length, 3);
+  }
+});
