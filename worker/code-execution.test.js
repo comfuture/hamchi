@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { codeAvailable, codeInput, runCode } from "./code-execution.js";
+import {
+  codeAvailable,
+  codeInput,
+  runCode,
+  classifyCodeError,
+} from "./code-execution.js";
 function fixture(response = () => new Response("42"), allow = () => true) {
   const calls = [];
   const env = {
@@ -158,4 +163,16 @@ test("sanitized diagnostics identify failure phase without revealing provider te
     assert.equal(loaded, 1);
     assert.equal(calls.length, 3);
   }
+});
+
+test("decode diagnostics ignore arbitrary output-derived exception text", () => {
+  assert.equal(
+    classifyCodeError(Error("subRequests unsupported"), "decode"),
+    "invalid_json",
+  );
+  assert.equal(
+    classifyCodeError("AbortSignal transfer", "fetch"),
+    "request_transfer",
+  );
+  assert.equal(classifyCodeError("unknown", "decode", true), "deadline");
 });
