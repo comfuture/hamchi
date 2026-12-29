@@ -146,7 +146,7 @@ export async function decide(env, entries, final, skipSearch = false) {
     !(tool === "finish" ? message : input)
   )
     throw Error("invalid action");
-  if (tool === "code") codeInput(input);
+  const codeData = tool === "code" ? codeInput(input) : null;
   const queries = tool === "search" ? budget.select(a) : [];
   if (tool === "search" && !queries.length) {
     if (!budget.left) throw Error("invalid action");
@@ -154,7 +154,7 @@ export async function decide(env, entries, final, skipSearch = false) {
   }
   return {
     tool,
-    ...(tool === "code" ? { language: codeInput(input).language } : {}),
+    ...(codeData ? { language: codeData.language } : {}),
     input: queries[0]?.input ?? input,
     ...(tool === "search"
       ? { lang: queries[0].lang, parallel: queries.slice(1) }
