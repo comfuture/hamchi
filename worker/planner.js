@@ -22,7 +22,7 @@ function planFormat(final, left, enabled, fallback) {
       enum: final
         ? ["finish"]
         : fallback
-          ? ["shell"]
+          ? ["shell", "finish"]
           : [...actions, ...(enabled ? ["code"] : [])].filter(
               (t) => t !== "search" || left > 0,
             ),
@@ -113,7 +113,7 @@ export async function decide(env, entries, final, skipSearch = false) {
             : "") +
           " 실행 이력의 성공한 결과로만 실제 실행했다고 보고하세요. 계획, 제안, 실패를 실행 성공이나 재시도로 표현하지 마세요." +
           (fallback
-            ? " 직전 code 실행이 실패했습니다. 같은 코드 실행을 재시도하지 마세요. 남은 단계에서 반드시 독립적인 동등 계산을 shell의 Python 표준 라이브러리 또는 BusyBox로 실제 실행해 검증하세요. 기존 목적을 벗어나거나 외부 네트워크, 파일, 패키지 설치를 사용하지 마세요. 실행 결과 전에는 성공했다고 말하지 마세요."
+            ? " 직전 code 실행이 실패했습니다. 같은 코드 실행을 재시도하지 마세요. 사용자가 다른 언어를 금지하지 않았고 독립적인 동등 계산이 가능하면 shell의 Python 표준 라이브러리 또는 BusyBox로 실제 실행해 검증하세요. 사용자가 특정 언어만 허용했거나 안전한 동등 계산이 불가능하면 finish로 실패를 알려주세요. 기존 목적을 벗어나거나 외부 네트워크, 파일, 패키지 설치를 사용하지 마세요. 실제 사용한 도구와 언어를 정확히 밝히고 실행 결과 전에는 성공했다고 말하지 마세요."
             : "") +
           tableGuidance(first.tableColumns) +
           guidance +
@@ -151,7 +151,7 @@ export async function decide(env, entries, final, skipSearch = false) {
   if (
     (!actions.includes(tool) && !(enabled && tool === "code")) ||
     (final && tool !== "finish") ||
-    (fallback && tool !== "shell") ||
+    (fallback && !["shell", "finish"].includes(tool)) ||
     !(tool === "finish" ? message : input)
   )
     throw Error("invalid action");
@@ -169,6 +169,9 @@ export async function decide(env, entries, final, skipSearch = false) {
       ? { lang: queries[0].lang, parallel: queries.slice(1) }
       : {}),
     summary: str(a.summary, 250),
-    message,
+    message:
+      tool === "finish" && last?.tool === "code" && last.failed === true
+        ? "코드 실행에 실패했으며 대체 실행도 확인되지 않았습니다. 실행 결과를 검증하지 못했습니다."
+        : message,
   };
 }
