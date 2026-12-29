@@ -55,9 +55,7 @@ function fixture(decision = codePlan, output = "42", generated = proposal) {
             const policy = query.input[0].content;
             const result = policy.includes("지금 사용자 요청 하나")
               ? generated
-              : policy.includes("실제로 완료된 격리 코드 실행 결과")
-                ? { answer: "두 배는 42입니다." }
-                : decision;
+              : decision;
             return Response.json({
               status: "completed",
               output: [
@@ -135,7 +133,7 @@ test("a signed normal chat executes once in-place, returns actual result, and ch
   assert.equal(f.sandboxCalls[0].limits.subRequests, 0);
   assert.deepEqual(f.sandboxCalls[0].env, {});
   assert.deepEqual(f.sandboxCalls[1], { source: proposal.source, input: 21 });
-  assert.equal(f.modelCalls.length, 3);
+  assert.equal(f.modelCalls.length, 2);
   for (const query of f.modelCalls.slice(1)) {
     assert.doesNotMatch(
       JSON.stringify(query.input),
@@ -343,25 +341,134 @@ test("missing explicit inputs and unsupported execution clarify without sandbox 
   );
 });
 
-test("interpretation failure still returns verified sandbox output with no extra execution", async () => {
-  const f = fixture();
-  const run = f.env.AI.gateway().run;
-  f.env.AI.gateway = () => ({
-    async run(requests) {
-      if (
-        requests[0].query.input[0].content.includes(
-          "실제로 완료된 격리 코드 실행 결과",
-        )
-      )
-        throw Error("fixture interpretation outage");
-      return run(requests);
-    },
+test("a real signed normal-chat result is not contradicted by a third interpretation model", async () => {
+  const request =
+    "Run JavaScript code to calculate the sum of integers from 1 to 100 and report the actual execution result.";
+  const app = pilot();
+  const f = fixture(codePlan, "5050", {
+    action: "execute",
+    language: "javascript",
+    source:
+      "export function main() { return Array.from({length:100},(_,i)=>i+1).reduce((a,b)=>a+b,0); }",
+    input: null,
   });
-  const result = await chat(f.env, body(), undefined, "owner");
+  const run = f.env.AI.gateway().run;
+  app.env.AI = {
+    gateway: () => ({
+      async run(requests) {
+        if (
+          requests[0].query.input[0].content.includes(
+            "실제로 완료된 격리 코드 실행 결과",
+          )
+        )
+          return Response.json({
+            status: "completed",
+            output: [
+              {
+                content: [
+                  {
+                    type: "output_text",
+                    text: JSON.stringify({
+                      answer:
+                        "제공된 결과는 5050입니다. 실제 코드 실행 여부는 확인할 수 없습니다.",
+                    }),
+                  },
+                ],
+              },
+            ],
+          });
+        return run(requests);
+      },
+    }),
+  };
+  app.env.LOADER = f.env.LOADER;
+  app.env.CODE_EXECUTION_ENABLED = "true";
+  app.env.JOBS.create = () => {
+    throw Error("unexpected durable job");
+  };
+  const result = await app.post("/chat", body(request));
+  assert.equal(result.mode, "answer");
   assert.equal(result.execution.status, "complete");
-  assert.match(result.text, /실제 코드 실행 결과/);
-  assert.match(result.text, /    42/);
+  assert.equal(result.text, "실제 코드 실행 결과 · javascript\n\n    5050");
+  assert.doesNotMatch(result.text, /확인할 수 없습니다/);
+  assert.equal(f.modelCalls.length, 2);
   assert.equal(f.sandboxCalls.length, 2);
+});
+
+test("a source request shows exact submitted code, and complex JSON stays exact without model prose", async () => {
+  const source =
+    'export function main(input) {\n  return {n: input, text: "```"};\n}';
+  const raw = '{"n":9007199254740993,"text":"```"}';
+  const f = fixture(codePlan, raw, { ...proposal, source });
+  const result = await chat(
+    f.env,
+    body(
+      "Run JavaScript code and show me the exact source code and actual result.",
+    ),
+    undefined,
+    "owner",
+  );
+  assert.equal(
+    result.text,
+    "실제 코드 실행 결과 · javascript\n\n    " +
+      raw +
+      "\n\n실행에 제출한 코드 · javascript\n\n" +
+      source
+        .split("\n")
+        .map((line) => "    " + line)
+        .join("\n"),
+  );
+  assert.equal(f.sandboxCalls[1].source, source);
+  assert.equal(f.modelCalls.length, 2);
+  const without = fixture(codePlan, raw, { ...proposal, source });
+  const plain = await chat(
+    without.env,
+    body("코드 실행하고 결과 보여줘"),
+    undefined,
+    "owner",
+  );
+  assert.equal(plain.text, "실제 코드 실행 결과 · javascript\n\n    " + raw);
+  assert.doesNotMatch(plain.text, /export function main/);
+  assert.equal(without.modelCalls.length, 2);
+});
+
+test("quota denial is a factual visible failure, and a follow-up has status-preservation guidance", async () => {
+  const f = fixture();
+  f.env.VAULT.getByName = () => ({ allow: async () => false });
+  const result = await chat(f.env, body(), undefined, "owner");
+  assert.equal(result.execution.status, "failed");
+  assert.match(result.text, /코드 실행 실패 · javascript/);
+  assert.match(result.text, /설치별 일일 100회 한도에 도달했어요/);
+  assert.match(result.text, /초기화:.+\(UTC\)/);
+  assert.doesNotMatch(result.text, /실제 코드 실행 결과/);
+  assert.equal(f.sandboxCalls.length, 0);
+  const follow = fixture({
+    workload: "direct",
+    steps: [],
+    answer: "설치별 하루 100회 한도입니다.",
+  });
+  const explained = await chat(
+    follow.env,
+    {
+      ...body("?? 무슨 한도?"),
+      messages: [
+        { role: "assistant", content: result.text },
+        ...body("?? 무슨 한도?").messages,
+      ],
+    },
+    undefined,
+    "owner",
+  );
+  assert.equal(explained.text, "설치별 하루 100회 한도입니다.");
+  assert.match(
+    follow.modelCalls[0].input[0].content,
+    /새 확인 없이 그 보고를 번복/,
+  );
+  assert.match(
+    follow.modelCalls[0].input.find((m) => m.role === "assistant").content,
+    /100회 한도/,
+  );
+  assert.equal(follow.sandboxCalls.length, 0);
 });
 
 test("original Korean explicit request and variants never stream an invented direct result", async () => {
@@ -564,4 +671,30 @@ test("missing, unknown and contradictory code workloads fail closed even for exp
     /실제 작업을 시작하지 않았어요/,
   );
   assert.equal(f.sandboxCalls.length, 0);
+});
+
+test("result-only or explicit source omission never reveals submitted source", async () => {
+  for (const request of [
+    "Run JavaScript and show the code execution result.",
+    "Run JavaScript and show the source code execution result.",
+    "Run JavaScript and show the result without showing the source code.",
+    "자바스크립트 코드 실행하고 결과 보여줘, 소스는 생략해 줘.",
+  ]) {
+    const f = fixture();
+    const got = await chat(f.env, body(request), undefined, "owner");
+    assert.equal(
+      got.text,
+      "실제 코드 실행 결과 · javascript\n\n    42",
+      request,
+    );
+  }
+  for (const request of [
+    "Run JavaScript and show the JavaScript source code.",
+    "코드 실행하고 코드도 같이 보여줘.",
+  ]) {
+    const f = fixture();
+    const got = await chat(f.env, body(request), undefined, "owner");
+    assert.match(got.text, /실행에 제출한 코드 · javascript/, request);
+    assert.match(got.text, /export function main\(x\) \{ return x\*2; \}/);
+  }
 });
