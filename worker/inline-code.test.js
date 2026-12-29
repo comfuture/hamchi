@@ -352,3 +352,132 @@ test("interpretation failure still returns verified sandbox output with no extra
   assert.match(result.text, /    42/);
   assert.equal(f.sandboxCalls.length, 2);
 });
+
+test("original Korean explicit request and variants never stream an invented direct result", async () => {
+  for (const request of [
+    "구구단 짜는 코드 실행하고 결과 알려줘",
+    "코드 실행한 결과 보여줘",
+    "자바스크립트 코드 실행시켜줘",
+  ]) {
+    assert.equal(explicitCodeRequest(request), true, request);
+    const f = fixture({ workload: "direct", steps: [], answer: "invented" });
+    const got = await chat(
+      f.env,
+      body(request),
+      () => assert.fail("speculative delta"),
+      "owner",
+    );
+    assert.equal(got.execution.status, "complete");
+    assert.doesNotMatch(got.text, /invented/);
+    assert.equal(f.sandboxCalls.length, 2);
+  }
+  for (const request of [
+    "코드 실행하는 방법을 알려줘",
+    "이미 코드 실행한 결과 설명해 줘",
+    "아까 코드 실행한 결과 보여줘",
+    "자바스크립트 코드 실행 결과를 해석해 줘",
+  ])
+    assert.equal(explicitCodeRequest(request), false, request);
+});
+
+test("existing known result is explained, never rerun even if planner proposes code", async () => {
+  const f = fixture();
+  const run = f.env.AI.gateway().run;
+  f.env.AI.gateway = () => ({
+    async run(requests) {
+      if (
+        requests[0].query.input[0].content.includes("사용자가 이미 확인한 결과")
+      ) {
+        assert.equal(requests[0].query.tools, undefined);
+        return Response.json({
+          status: "completed",
+          output: [
+            {
+              content: [{ type: "output_text", text: "기존 결과는 42입니다." }],
+            },
+          ],
+        });
+      }
+      return run(requests);
+    },
+  });
+  const got = await chat(
+    f.env,
+    {
+      ...body("아까 코드 실행한 결과 설명해 줘"),
+      messages: [
+        { role: "assistant", content: "실제 코드 실행 결과 42" },
+        ...body("아까 코드 실행한 결과 설명해 줘").messages,
+      ],
+    },
+    undefined,
+    "owner",
+  );
+  assert.equal(got.text, "기존 결과는 42입니다.");
+  assert.equal(got.execution, undefined);
+  assert.equal(f.sandboxCalls.length, 0);
+});
+
+test("malformed plan returns honest terminal answer without executing", async () => {
+  const f = fixture();
+  f.env.AI.gateway = () => ({
+    async run() {
+      return Response.json({
+        status: "completed",
+        output: [{ content: [{ type: "output_text", text: "{bad json" }] }],
+      });
+    },
+  });
+  const got = await chat(f.env, body(), undefined, "owner");
+  assert.equal(got.mode, "answer");
+  assert.match(got.text, /실제 작업을 시작하지 않았어요/);
+  assert.equal(f.sandboxCalls.length, 0);
+});
+
+test("Promise.race handles a late provider rejection after the inline deadline", async () => {
+  const { boundedModel } = await import("./inline-code.js");
+  let rejectLate;
+  const pending = new Promise((_, reject) => {
+    rejectLate = reject;
+  });
+  await assert.rejects(boundedModel(pending, 1), /deadline/);
+  rejectLate(Error("late provider failure"));
+  await new Promise((resolve) => setImmediate(resolve));
+});
+
+test("verbs or identifiers inside code/explanation requests do not force execution", async () => {
+  for (const request of [
+    "이 Python 코드의 run 함수가 무슨 일을 하나요?",
+    "이 Python 코드 설명해 주세요: def test(): return 1",
+    '이 코드 설명해 주세요: print("코드 실행해줘")',
+    "Explain this Python code: def test(): return 1",
+    "이 코드는 실행하지 말고 설명해 줘",
+  ]) {
+    assert.equal(explicitCodeRequest(request), false, request);
+    for (const agent of [true, false]) {
+      const f = fixture({
+        workload: "direct",
+        steps: [],
+        answer: "explanation",
+      });
+      delete f.env.CODE_EXECUTION_ENABLED;
+      const got = await chat(
+        f.env,
+        { ...body(request), agent },
+        undefined,
+        "owner",
+      );
+      assert.equal(got.execution, undefined);
+      assert.equal(f.sandboxCalls.length, 0);
+      assert.equal(f.modelCalls.length, 1);
+    }
+  }
+  assert.equal(
+    explicitCodeRequest("Could you please run this Python code?"),
+    true,
+  );
+  assert.equal(
+    explicitCodeRequest("이거 실행해 줘\n```python\nprint(42)\n```"),
+    true,
+  );
+});
