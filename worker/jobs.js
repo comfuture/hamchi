@@ -1,5 +1,5 @@
 import { runCode } from "./code-execution.js";
-import { ensureTaskModel } from "./task-model.js";
+import { ensureTaskPolicy } from "./task-model.js";
 import { OpenAIRequestError, textModel } from "./openai.js";
 import { decision } from "./poppy-access.js";
 import { conversationActions, conversationTurn } from "./poppy-conversation.js";
@@ -227,8 +227,9 @@ export class AgentJob extends WorkflowEntrypoint {
               return log.entries[n]?.approval
                 ? "approval"
                 : log.entries[n]?.tool;
-            const model = await ensureTaskModel(this.env, vault(), log);
-            if (!model) return null;
+            const policy = await ensureTaskPolicy(this.env, vault(), log);
+            if (!policy) return null;
+            const { model, effort } = policy;
             let a;
             try {
               a = log.entries[0].binding
@@ -237,6 +238,7 @@ export class AgentJob extends WorkflowEntrypoint {
                     log.entries,
                     i === maxSteps,
                     model,
+                    effort,
                   )
                 : await decide(
                     this.env,
@@ -244,6 +246,7 @@ export class AgentJob extends WorkflowEntrypoint {
                     i === maxSteps,
                     false,
                     model,
+                    effort,
                   );
             } catch (error) {
               // Unsupported/unauthorized paid model or invalid request is not

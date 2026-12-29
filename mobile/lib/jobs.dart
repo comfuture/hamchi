@@ -30,12 +30,20 @@ String jobStatus(Json data) => switch (data['status']) {
         : '작업 중',
   _ => '상태 확인 중',
 };
-String? jobModelLabel(Json data) => switch (data['model']) {
-  'gpt-6.1-terra' => 'Terra',
-  'gpt-6.2-sol' => 'Sol',
-  'gpt-6.3-astra' => 'Astra 6.3',
-  _ => null,
-};
+String? jobModelLabel(Json data) {
+  final name = switch (data['model']) {
+    'gpt-6.1-terra' => 'Terra',
+    'gpt-6.2-sol' => 'Sol',
+    'gpt-6.3-astra' => 'Astra 6.3',
+    _ => null,
+  };
+  if (name == null) return null;
+  final effort = data['effort'];
+  return const ['none', 'low', 'medium', 'high', 'xhigh'].contains(effort)
+      ? '$name · 추론 $effort'
+      : name;
+}
+
 String _clock(int time) {
   final t = DateTime.fromMillisecondsSinceEpoch(time);
   return '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';

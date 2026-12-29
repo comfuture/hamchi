@@ -292,7 +292,7 @@ test("AgentJob checkpoints only control values and mobile history omits private 
   const { poppyAdapters } = await import("./poppy-adapters.js");
   const { env, vault, first, adapter, transport } = await setup();
   const entries = [];
-  let payload, status, model;
+  let payload, status, model, effort;
   env.VAULT = { getByName: () => vault };
   env.JOBS = {
     create: async ({ params }) => {
@@ -305,11 +305,16 @@ test("AgentJob checkpoints only control values and mobile history omits private 
       entries[n] = event;
       status = next;
     },
-    selectTaskModel: async (id, selected) => (model ??= selected),
+    selectTaskPolicy: async (id, selected, requestedEffort) => {
+      model ??= selected;
+      effort ??= requestedEffort;
+      return { model, effort };
+    },
     task: async (id, after = -1) => ({
       id,
       status,
       model,
+      effort,
       seq: entries.length - 1,
       entries: entries.slice(after + 1),
     }),
@@ -345,6 +350,7 @@ test("AgentJob checkpoints only control values and mobile history omits private 
   );
   assert.equal(history.entries.at(-1).message, "조회 완료");
   assert.equal(history.model, "gpt-6.1-terra");
+  assert.equal(history.effort, "low");
   assert.doesNotMatch(
     JSON.stringify(history),
     /install-private|subject-private|session-private|binding|eyJ/,

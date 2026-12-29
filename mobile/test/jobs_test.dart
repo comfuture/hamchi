@@ -17,6 +17,7 @@ class _JobApi implements Api {
       'id': 'task',
       'count': 1,
       'model': 'gpt-6.3-astra',
+      'effort': 'xhigh',
     };
     if (body['op'] == 'list') {
       return {
@@ -273,7 +274,7 @@ void main() {
       expect(find.text('13'), findsNothing);
       await tap('셸 사용 중');
       expect(find.text('문자 수 계산'), findsOneWidget);
-      expect(find.textContaining('Astra 6.3'), findsOneWidget);
+      expect(find.textContaining('Astra 6.3 · 추론 xhigh'), findsOneWidget);
       await tap('셸  ·  결과');
       expect(find.text('13'), findsOneWidget);
       await tap('중단');

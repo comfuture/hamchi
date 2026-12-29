@@ -1,7 +1,7 @@
 import { readResponseEvents } from "./chat-stream.js";
 import { byok } from "./gateway.js";
 
-import { textModel, taskTextModel } from "./task-models.js";
+import { textModel, taskPolicy } from "./task-models.js";
 export { textModel };
 export class OpenAIRequestError extends Error {
   constructor(status) {
@@ -17,12 +17,19 @@ export async function openai(env, endpoint, query) {
 }
 
 export async function respond(env, input, options = {}, emit, mode = "text") {
+  const policy =
+    options.model === undefined
+      ? null
+      : taskPolicy(options.model, options.reasoning?.effort ?? "low");
   const query = {
     reasoning: { effort: "low" },
     max_output_tokens: 4096,
     ...options,
     input,
-    model: taskTextModel(options.model),
+    model: policy?.model ?? textModel,
+    ...(policy
+      ? { reasoning: { ...options.reasoning, effort: policy.effort } }
+      : {}),
     store: false,
   };
   let result;
@@ -57,7 +64,7 @@ export function jsonResponse(
   effort = "low",
   emit,
   mode = "answer",
-  model = textModel,
+  model,
 ) {
   return respond(
     env,
