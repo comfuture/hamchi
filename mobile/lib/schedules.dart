@@ -11,6 +11,9 @@ class SchedulesPage extends StatefulWidget {
 class _SchedulesPageState extends State<SchedulesPage> {
   List<Json> _items = [];
   bool _loading = true;
+  bool _submitting = false;
+  String? _retryValue;
+  String? _operationId;
   String? _error;
   final _request = TextEditingController();
   @override
@@ -59,16 +62,23 @@ class _SchedulesPageState extends State<SchedulesPage> {
 
   Future<void> _natural() async {
     final value = _request.text.trim();
-    if (value.isEmpty) return;
-    _request.clear();
+    if (value.isEmpty || _submitting) return;
+    if (_retryValue != value) {
+      _retryValue = value;
+      _operationId = 'ui-${DateTime.now().microsecondsSinceEpoch}';
+    }
+    setState(() => _submitting = true);
     try {
       final result = await widget.api.post('/schedule', {
         'op': 'natural',
         'request': value,
-        'operationId': 'ui-${DateTime.now().microsecondsSinceEpoch}',
+        'operationId': _operationId,
         'zone': 'Asia/Seoul',
       });
+      _retryValue = null;
+      _operationId = null;
       if (mounted) {
+        if (_request.text.trim() == value) _request.clear();
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(result['text'] ?? '예약을 확인해 주세요.')),
         );
@@ -80,6 +90,8 @@ class _SchedulesPageState extends State<SchedulesPage> {
           context,
         ).showSnackBar(const SnackBar(content: Text('예약 요청을 처리하지 못했어요.')));
       }
+    } finally {
+      if (mounted) setState(() => _submitting = false);
     }
   }
 
@@ -116,7 +128,10 @@ class _SchedulesPageState extends State<SchedulesPage> {
                   onSubmitted: (_) => _natural(),
                 ),
               ),
-              IconButton(onPressed: _natural, icon: const Icon(Icons.send)),
+              IconButton(
+                onPressed: _submitting ? null : _natural,
+                icon: const Icon(Icons.send),
+              ),
             ],
           ),
         ),

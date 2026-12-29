@@ -10,7 +10,13 @@ const utf = new TextEncoder();
 const decode = new TextDecoder();
 const row = "schedule:v1";
 export class ScheduleOwner extends DurableObject {
-  async key() {
+  key() {
+    return (this.derivedKey ??= this.deriveKey().catch((error) => {
+      this.derivedKey = undefined;
+      throw error;
+    }));
+  }
+  async deriveKey() {
     const root = await crypto.subtle.importKey(
       "raw",
       utf.encode(this.env.VAULT_KEY),
@@ -215,7 +221,9 @@ export class ScheduleOwner extends DurableObject {
         await this.save(tx, state);
         return queued;
       });
-      for (const item of queued) await this.dispatch(item);
+      // Every occurrence has a durable retry reservation; an unexpected
+      // dispatch failure must not prevent another due occurrence.
+      await Promise.allSettled(queued.map((item) => this.dispatch(item)));
       await this.reconcile();
     } catch {
       await this.ctx.storage.setAlarm(Date.now() + 60000);

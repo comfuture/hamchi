@@ -7,7 +7,7 @@ import {
   upcoming,
   scheduleIntent,
 } from "./schedule-core.js";
-import { resolveTime } from "./schedule-chat.js";
+import { resolveTime, isScheduleChat } from "./schedule-chat.js";
 const now = Date.parse("2026-12-29T07:00:00Z");
 const base = {
   kind: "reminder",
@@ -76,4 +76,36 @@ test("explicit future recurring start beyond the next week is supported", () => 
   assert.equal(nextOccurrence(s, now), at);
   assert.equal(s.instructions, "");
   assert.equal(s.contextSavedAt, now);
+});
+
+test("malformed chat envelopes and schedules fail closed before mutation", () => {
+  for (const body of [
+    null,
+    {},
+    { agent: true },
+    { agent: true, messages: null },
+    { agent: true, messages: {} },
+    { agent: true, messages: [null] },
+    { agent: true, messages: [{ role: "user", content: {} }] },
+  ])
+    assert.equal(isScheduleChat(body), false);
+  assert.equal(
+    isScheduleChat({
+      agent: true,
+      messages: [{ role: "user", content: "10분 뒤에 알려줘" }],
+    }),
+    true,
+  );
+  for (const changed of [
+    { zone: "not-a-zone" },
+    { zone: undefined },
+    { hour: 24 },
+    { repeat: "weekly", days: null },
+    { localDate: "bad" },
+    { delayMinutes: -1 },
+    { localDate: "2027-02-30T08:00" },
+  ]) {
+    const result = resolveTime({ ...base, ...changed }, now);
+    assert.throws(() => validateSpec(result, now));
+  }
 });
