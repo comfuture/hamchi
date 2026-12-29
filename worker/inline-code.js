@@ -7,17 +7,26 @@ import { jsonResponse } from "./openai.js";
 export const inlineCodeUnavailable =
   "코드 실행기를 사용할 수 없어서 실제 실행은 하지 못했어요.";
 
+// Intent detection must inspect the same prose for both execution and prior-
+// result requests: quoted literals and supplied code are data, not directives.
+function requestProse(request) {
+  return request
+    .replace(/```[\s\S]*?(?:```|$)/g, " ")
+    .replace(/`[^`\r\n]*`/g, " ")
+    .replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, " ");
+}
 // A request about an already observed result is not a request to execute.
 export function knownCodeResultRequest(request) {
   if (typeof request !== "string") return false;
+  const prose = requestProse(request);
   if (
-    /(?:다시|새로|재차)\s*(?:실행|돌려)|재실행|재계산|검산해|검증해|검색해|찾아\s*줘|\b(?:rerun|run again|execute again|search|verify|recalculate)\b/i.test(
-      request,
+    /(?:다시|새로|재차)\s*(?:실행|돌려)|재실행|재계산|(?:검산|검증|검색)해\s*(?:줘|주세요|봐)|찾아\s*줘|\b(?:rerun|run again|execute again)\b|^\s*(?:please\s+)?(?:search|verify|recalculate)\s+/i.test(
+      prose,
     )
   )
     return false;
   return /(?:(?:아까|앞서|이미|방금|이전|위에서)[^.\n]{0,55}(?:실행|돌린|코드)[^.\n]{0,25}결과[^.\n]{0,40}(?:설명|알려|보여|요약|해석)|(?:코드|스크립트|파이썬|자바스크립트|타입스크립트)\s*실행(?:한)?\s*결과[^.\n]{0,35}(?:설명|해석|요약)|\b(?:previous|existing|already)[^.!?]{0,50}(?:code|execution|run)[^.!?]{0,25}(?:result|output)\b)/i.test(
-    request,
+    prose,
   );
 }
 
@@ -26,11 +35,8 @@ export function explicitCodeRequest(request) {
     return false;
   // Inspect the user's prose rather than verbs embedded in a code block,
   // quoted literal, or identifier. Ambiguous cases stay with the planner.
-  const suppliedCode = /```/.test(request);
-  const prose = request
-    .replace(/```[\s\S]*?```/g, " ")
-    .replace(/`[^`\r\n]*`/g, " ")
-    .replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, " ");
+  const suppliedCode = /```|`[^`\r\n]+`/.test(request);
+  const prose = requestProse(request);
   if (
     /실행해도\s*(?:되|돼)|(?:실행(?:하는|할)?|돌리는)\s*(?:방법|원리|절차)|실행(?:해\s*보기)?\s*전에|실행하지\s*말고|실행\s*없이|how\s+to\s+(?:run|execute)/i.test(
       prose,
@@ -40,7 +46,7 @@ export function explicitCodeRequest(request) {
   const code =
     /(?:코드|스크립트|파이썬|자바스크립트|타입스크립트|\b(?:python|javascript|typescript|code|script)\b)/i;
   const korean =
-    /(?:실행(?:을)?\s*(?:해|하고|하라|하세요|시켜|한\s*결과(?:를)?\s*(?:보여|알려|확인))|돌려\s*(?:봐|줘|주세요)|(?:로|으로)\s*[^.\n]{0,50}(?:계산해|검산해|확인해|구해))/i;
+    /(?:실행(?:을)?\s*(?:해(?:\s*(?:줘|주세요|주십시오|봐|보세요|달라)|(?=[.!?]?\s*$)|서\s*(?:그\s*)?(?:결과|출력)(?:를|을)?\s*(?:보여|알려|확인|말해)|\s*보고\s*(?:그\s*)?(?:결과|출력)(?:를|을)?\s*(?:보여|알려|확인|말해))|하고\s*(?:나서\s*)?(?:실제\s*)?(?:그\s*)?(?:결과|출력)(?:를|을)?\s*(?:보여|알려|확인|말해)|하라|하세요|시켜(?:\s*(?:줘|주세요|봐)|(?=[.!?]?\s*$))|한\s*결과(?:를)?\s*(?:보여|알려|확인|말해))|돌려\s*(?:봐|줘|주세요)|(?:로|으로)\s*[^.\n]{0,50}(?:계산해|검산해|확인해|구해))/i;
   // English verbs count only at the beginning of a request (optionally after
   // an explicit polite imperative). "def test" or "run function" inside
   // an explanation request must not override a correct direct plan.

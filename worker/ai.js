@@ -307,6 +307,14 @@ function needsFollowup(text) {
       /비교|대조|검토|조사|열어|살펴|compare|review/i.test(text))
   );
 }
+const workloads = new Set([
+  "direct",
+  "single",
+  "dependent",
+  "multi_source",
+  "iterative",
+  "execution",
+]);
 export function routePlan(plan, request = "", inlineAllowed = false) {
   const steps = plan.steps;
   if (
@@ -319,10 +327,19 @@ export function routePlan(plan, request = "", inlineAllowed = false) {
     )
   )
     throw Error("plan");
+  const hasCode = steps.some((s) => s.type === "code");
+  if ((plan.workload !== undefined || hasCode) && !workloads.has(plan.workload))
+    throw Error("invalid workload");
+  if (
+    (plan.workload === "direct" && steps.length) ||
+    (plan.workload === "single" && steps.length !== 1) ||
+    (plan.workload && plan.workload !== "direct" && !steps.length)
+  )
+    throw Error("contradictory workload");
   if (
     steps.length === 1 &&
     steps[0].type === "code" &&
-    !["dependent", "multi_source", "iterative"].includes(plan.workload)
+    ["single", "execution"].includes(plan.workload)
   ) {
     return inlineAllowed
       ? { mode: "code" }
@@ -386,7 +403,12 @@ async function planChat(env, body, messages, emit, owner) {
   );
   let decision;
   try {
-    decision = routePlan(JSON.parse(result.text), request, !!owner);
+    const plan = JSON.parse(result.text);
+    // Older non-code responses may omit workload. An explicit execution
+    // request never reaches a side effect from such an incomplete plan.
+    if (explicit && !workloads.has(plan?.workload))
+      throw Error("invalid execution plan");
+    decision = routePlan(plan, request, !!owner);
   } catch {
     return measured(result, {
       mode: "answer",
