@@ -8,6 +8,60 @@ const bytes = (s) => encoder.encode(s).length;
 const failure = (output) => ({ failed: true, output });
 const unavailable = "코드 실행기를 사용할 수 없어요.";
 const maxOutput = 4000;
+// Never echo a provider exception: it can contain generated code, input, or
+// infrastructure details. Only finite, constant diagnostic categories leave this scope.
+export function classifyCodeError(error, stage, timedOut = false) {
+  if (timedOut) return "deadline";
+  let message = "";
+  try {
+    if (typeof error?.message === "string")
+      message = error.message.slice(0, 2000);
+  } catch {}
+  if (/sub.?requests?|cpu.?ms|resource.?limit|exceeded.*cpu/i.test(message))
+    return "resource_limit";
+  if (
+    /global.?outbound|outbound.*(disabled|denied)|network.*(disabled|denied)/i.test(
+      message,
+    )
+  )
+    return "outbound_policy";
+  if (/compatibility|python_workers|compatibilityFlag/i.test(message))
+    return "compatibility";
+  if (
+    /AbortSignal|signal.*(serializ|transfer|unsupported)|Request.*(serializ|transfer)/i.test(
+      message,
+    )
+  )
+    return "request_transfer";
+  if (
+    /not enabled|not supported|unsupported|unimplemented|not available|not permitted/i.test(
+      message,
+    )
+  )
+    return "unsupported";
+  if (/rate.?limit|quota|too many|capacity/i.test(message))
+    return "provider_quota";
+  if (
+    /syntax|module.*(not found|resolve)|cannot find module|export.*main/i.test(
+      message,
+    )
+  )
+    return "module";
+  if (
+    /internal error|internal server|service unavailable|worker.*startup/i.test(
+      message,
+    )
+  )
+    return "provider_internal";
+  if (stage === "decode") return "invalid_json";
+  return "unknown";
+}
+function diagnosticFailure(language, stage, reason, message) {
+  // Constant event shape, no request identifier, owner, source, input, output,
+  // raw exception, user message, or stack in operational logs.
+  console.warn("hamchi_code_execution_failure", { language, stage, reason });
+  return failure(message + " (진단: " + stage + "/" + reason + ")");
+}
 const jsWrapper = `import { main } from "./user.js";
 export default { async fetch(request) {
   const value = await main(await request.json());
@@ -71,8 +125,11 @@ export async function runCode(env, owner, raw) {
   }
   const controller = new AbortController();
   let timer;
+  let stage = "load",
+    timedOut = false;
   const timeout = new Promise((_, reject) => {
     timer = setTimeout(() => {
+      timedOut = true;
       controller.abort();
       reject(Error("deadline"));
     }, 20000);
@@ -92,7 +149,10 @@ export async function runCode(env, owner, raw) {
           env: {},
           limits: { cpuMs: py ? 1000 : 250, subRequests: 0 },
         });
-        const response = await worker.getEntrypoint().fetch(
+        stage = "entrypoint";
+        const entrypoint = worker.getEntrypoint();
+        stage = "fetch";
+        const response = await entrypoint.fetch(
           new Request("https://code.invalid/run", {
             method: "POST",
             body: JSON.stringify(data.input ?? null),
@@ -101,7 +161,13 @@ export async function runCode(env, owner, raw) {
           }),
         );
         if (!response.ok || !response.body)
-          return failure("코드 실행에 실패했어요.");
+          return diagnosticFailure(
+            data.language,
+            stage,
+            "response_status",
+            "코드 실행에 실패했어요.",
+          );
+        stage = "read";
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         let total = 0,
@@ -116,6 +182,7 @@ export async function runCode(env, owner, raw) {
             output += decoder.decode(value, { stream: true });
           }
           output += decoder.decode();
+          stage = "decode";
           JSON.parse(output);
           return { output };
         } finally {
@@ -123,8 +190,13 @@ export async function runCode(env, owner, raw) {
         }
       })(),
     ]);
-  } catch {
-    return failure("코드 실행에 실패했거나 시간 제한을 넘었어요.");
+  } catch (error) {
+    return diagnosticFailure(
+      data.language,
+      stage,
+      classifyCodeError(error, stage, timedOut),
+      "코드 실행에 실패했거나 시간 제한을 넘었어요.",
+    );
   } finally {
     clearTimeout(timer);
     controller.abort();
