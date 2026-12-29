@@ -170,7 +170,7 @@ class Call {
     if (closed) return;
     final answer = await api.post('/voice', {
       'sdp': offer.sdp,
-      if (functions != null) 'tools': 'agent-v1',
+      if (functions != null) 'tools': 'agent-v2',
       'voice': api.memory.voice,
       'instructions': api.memory.instructions,
       'memory': api.memory.recall(''),

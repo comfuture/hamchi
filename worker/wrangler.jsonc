@@ -4,10 +4,18 @@
   "preview_urls": false,
   "compatibility_date": "2026-12-01",
   "d1_databases": [
-    { "binding": "REGISTRY", "database_name": "hamchi-registry", "database_id": "2cc12eff-96b0-4cdf-9091-337d7ece8998" }
+    {
+      "binding": "REGISTRY",
+      "database_name": "hamchi-registry",
+      "database_id": "2cc12eff-96b0-4cdf-9091-337d7ece8998",
+    },
   ],
   "ratelimits": [
-    { "name": "ENROLL_LIMIT", "namespace_id": "74852319", "simple": { "limit": 30, "period": 60 } }
+    {
+      "name": "ENROLL_LIMIT",
+      "namespace_id": "74852319",
+      "simple": { "limit": 30, "period": 60 },
+    },
   ],
   "workflows": [
     { "binding": "JOBS", "name": "hamchi-agent", "class_name": "AgentJob" },
@@ -20,6 +28,7 @@
   },
   "durable_objects": {
     "bindings": [
+      { "name": "SCHEDULES", "class_name": "ScheduleOwner" },
       {
         "name": "VAULT",
         "class_name": "Vault",
@@ -39,6 +48,7 @@
       "tag": "v2",
       "new_sqlite_classes": ["InstantShell"],
     },
+    { "tag": "v3", "new_sqlite_classes": ["ScheduleOwner"] },
   ],
   "observability": {
     "enabled": false,

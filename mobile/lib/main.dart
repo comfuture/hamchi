@@ -22,6 +22,7 @@ import 'call_history.dart';
 import 'settings.dart';
 import 'shell.dart';
 import 'jobs.dart';
+import 'schedules.dart';
 import 'task_notifications.dart';
 
 Future<void> main() async {
@@ -344,6 +345,8 @@ class ChatState extends State<Chat> {
       final body = {
         ...api.memory.request(messages),
         'agent': true,
+        'operationId': 'chat-$turn',
+        'zone': 'Asia/Seoul',
         if (attachment != null) 'photo': base64Encode(attachment),
         'tableColumns': replyColumns(context),
       };
@@ -570,6 +573,7 @@ class ChatState extends State<Chat> {
         () => push(ShellPage(api, shells)),
       ),
       (CupertinoIcons.layers, '작업 기록', () => push(JobArchive(jobs))),
+      (CupertinoIcons.clock, '예약 작업', () => push(SchedulesPage(api))),
       (CupertinoIcons.link, '커넥터', () => openConnections()),
       (CupertinoIcons.sparkles, '스킬', () => openSkills()),
       (CupertinoIcons.lock, 'Cloud Vault', () => push(VaultView(api))),

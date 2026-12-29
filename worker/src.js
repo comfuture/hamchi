@@ -13,6 +13,8 @@ import { browse } from "./browser.js";
 import { chat, voice, extractMemory } from "./ai.js";
 import { authenticate, bodyLimit } from "./device.js";
 import { jobRequest, startJob } from "./jobs.js";
+import { scheduleRequest, isScheduleChat } from "./schedule-chat.js";
+export { ScheduleOwner } from "./schedules.js";
 export { AgentJob } from "./jobs.js";
 export { InstantShell } from "./shell.js";
 export { Vault } from "./vault.js";
@@ -22,6 +24,7 @@ const limits = {
   "/browse": 35,
   "/shell": 60,
   "/tasks": 12000,
+  "/schedule": 120,
   "/skills": 120,
   "/connections": 120,
   "/vault": 400,
@@ -148,6 +151,15 @@ export default {
           );
         }
       }
+      if (path === "/schedule" && env.SCHEDULE_ENABLED !== "enabled")
+        return reply({ error: "예약 작업 기능을 준비 중이에요." }, 503);
+      if (path === "/schedule")
+        return reply(
+          (await scheduleRequest(env, access, body)) ?? {
+            mode: "answer",
+            text: "예약 요청을 확인하지 못했어요.",
+          },
+        );
       if (path === "/tasks") {
         delete body.skill;
         if (body.op === "start") {
@@ -162,6 +174,15 @@ export default {
           delete body.skill;
           // Photo turns are private model input and never start connector or skill work.
           if (body.photo !== undefined) return chat(env, body, emit);
+          if (env.SCHEDULE_ENABLED === "enabled" && isScheduleChat(body)) {
+            const scheduled = await scheduleRequest(env, access, {
+              op: "natural",
+              request: body.messages.at(-1).content,
+              zone: body.zone,
+              operationId: body.operationId,
+            });
+            if (scheduled) return scheduled;
+          }
           if (body.agent === true && !body.tool) {
             const connected = await routeRequest(env, access, body);
             if (connected) return connected;

@@ -99,6 +99,13 @@ class CallTools extends ChangeNotifier {
           else
             'error': item.status,
         };
+      case 'schedule_task':
+        return api.post('/schedule', {
+          'op': 'natural',
+          'request': field('request', 2800),
+          'operationId': 'voice-${DateTime.now().microsecondsSinceEpoch}',
+          'zone': 'Asia/Seoul',
+        });
       case 'start_task':
         final request = field('goal', 2800);
         final response = await api.post('/tasks', {
