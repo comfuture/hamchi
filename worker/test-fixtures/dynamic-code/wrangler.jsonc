@@ -1,0 +1,8 @@
+{
+  "name": "hamchi-local-code-smoke",
+  "main": "entry.js",
+  "compatibility_date": "2026-12-01",
+  "worker_loaders": [{ "binding": "LOADER" }],
+  "vars": { "CODE_EXECUTION_ENABLED": "true" },
+  "observability": { "enabled": false },
+}

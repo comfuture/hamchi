@@ -1,3 +1,4 @@
+import { codeAvailable, codeInput } from "./code-execution.js";
 import { skillGuard } from "./skill-chat.js";
 import { searchLanguage } from "./search.js";
 import { respond } from "./openai.js";
@@ -14,13 +15,15 @@ browser는 실제 공개 HTTPS 페이지를 새로 읽어. URL을 모르면 sear
 표준 라이브러리로 해결하기 어렵다면 신뢰할 수 있는 PyPI 패키지를 uv run --no-project --with 패키지명 python -c '...'로 즉시 설치해 실행해. 예를 들어 날짜 계산에 python-dateutil을 쓸 수 있어. 소스 빌드가 필요한 패키지는 기본적으로 설치되지 않아. Node.js는 제공하지 않아. 일부 사이트에 직접 연결할 수 없으면 browser나 search를 사용해. 명령마다 파일이 초기화되므로 설치와 실행은 같은 명령으로 묶어. 메모리 72MiB, 실행 45초, 출력 4000자 이내에서 결과를 확인해. 종료 코드와 실제 출력으로 성공 여부를 판단해. 각 단계 결과를 보고 필요한 만큼 도구를 반복해. 실패한 방법은 그대로 반복하지 마. 목표를 달성했거나 진행할 수 없으면 finish하고 message에 실제 결과와 근거 URL, 한계를 한국어 존댓말로 정리해. 최종 답을 미리 지어내지 마.`;
 const actions = ["finish", "browser", "shell", "search"];
 
-function planFormat(final, left) {
+function planFormat(final, left, enabled) {
   const properties = {
     tool: {
       type: "string",
       enum: final
         ? ["finish"]
-        : actions.filter((t) => t !== "search" || left > 0),
+        : [...actions, ...(enabled ? ["code"] : [])].filter(
+            (t) => t !== "search" || left > 0,
+          ),
     },
     input: { type: "string", description: "finish이면 빈 문자열" },
     lang: { type: "string", description: "검색 외에는 빈 문자열" },
@@ -54,6 +57,8 @@ function planFormat(final, left) {
 }
 
 export async function decide(env, entries, final, skipSearch = false) {
+  const enabled =
+    codeAvailable(env) && !entries.some((e) => e.tool === "code" && e.failed);
   const [first, ...history] = entries;
   const results = history.filter((e) => e.kind === "result");
   const remainingSteps =
@@ -99,6 +104,9 @@ export async function decide(env, entries, final, skipSearch = false) {
         role: "system",
         content:
           prompt +
+          (enabled
+            ? " code 도구가 사용 가능합니다. 순수 계산·JSON·CSV·텍스트 변환에는 셸 대신 code를 우선하고 네트워크·파일·패키지 작업은 shell을 사용하세요. input은 JSON 문자열 {language: javascript|typescript|python, source: 코드, input: 명시적인 JSON 데이터} 입니다. JS/TS는 export function main(input), Python은 def main(input): 를 정의하고 JSON 가능한 값을 반환하세요. 코드에는 비밀이나 개인 정보를 넣지 마세요. JS가 빠르므로 우선 사용하고, Python 요청에는 Python을 사용하세요. 가져온 외부 데이터를 source에 넣지 마세요."
+            : "") +
           tableGuidance(first.tableColumns) +
           guidance +
           (first.skill ? skillGuard : ""),
@@ -118,7 +126,7 @@ export async function decide(env, entries, final, skipSearch = false) {
     ],
     {
       reasoning: { effort: "low" },
-      text: { format: planFormat(final, budget.left) },
+      text: { format: planFormat(final, budget.left, enabled) },
     },
   );
   let a;
@@ -130,14 +138,15 @@ export async function decide(env, entries, final, skipSearch = false) {
   }
   const str = (s, n) => (typeof s === "string" ? s.trim().slice(0, n) : "");
   const tool = a.tool,
-    input = str(a.input, 2400),
+    input = tool === "code" ? a.input : str(a.input, 2400),
     message = str(a.message, 3600);
   if (
-    !actions.includes(tool) ||
+    (!actions.includes(tool) && !(enabled && tool === "code")) ||
     (final && tool !== "finish") ||
     !(tool === "finish" ? message : input)
   )
     throw Error("invalid action");
+  if (tool === "code") codeInput(input);
   const queries = tool === "search" ? budget.select(a) : [];
   if (tool === "search" && !queries.length) {
     if (!budget.left) throw Error("invalid action");
@@ -145,6 +154,7 @@ export async function decide(env, entries, final, skipSearch = false) {
   }
   return {
     tool,
+    ...(tool === "code" ? { language: codeInput(input).language } : {}),
     input: queries[0]?.input ?? input,
     ...(tool === "search"
       ? { lang: queries[0].lang, parallel: queries.slice(1) }
