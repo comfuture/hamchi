@@ -187,7 +187,7 @@ export default {
             const connected = await routeRequest(env, access, body);
             if (connected) return connected;
           }
-          const r = await chat(env, body, emit);
+          const r = await chat(env, body, emit, access.owner);
           const result =
             r.mode === "job" ? await startJob(env, access, body, r.goal) : r;
           if (body.skill) result.skillName = body.skill.name;

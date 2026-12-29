@@ -2,6 +2,8 @@ import { skillGuard } from "./skill-chat.js";
 import { lookup, evidence, searchLanguage } from "./search.js";
 import { openai, respond, jsonResponse, textModel } from "./openai.js";
 import { agentInstructions } from "./soul.js";
+import { codeAvailable } from "./code-execution.js";
+import { explicitCodeRequest, inlineCode } from "./inline-code.js";
 export { politeSpeech } from "./soul.js";
 const voices = new Set([
   "noeul",
@@ -278,13 +280,13 @@ async function openaiSearch(env, query, body, emit) {
 // Decompose the deliverable before selecting a transport. Counting model
 // tool_calls is insufficient: the second action may depend on the first.
 const planning = `사용자의 최신 요청과 앞 대화를 읽고, 완료에 필요한 실제 외부 작업을 빠짐없이 순서대로 분해해. 백그라운드라는 단어가 없어도 목표를 이루기 위해 필요한 일을 전부 고려해. 다음 JSON 객체로만 응답해.
-{"workload":"direct|single|dependent|multi_source|iterative|execution","steps":[{"type":"search|read|shell|verify|repeat","query":"수행할 동작이나 검색어 또는 URL","lang":"search일 때 필수인 자료 언어","site":"web|wiki|github|npm|naver","newTab":false}],"goal":"독립적으로 이해되는 작업 요청","answer":"외부 도구가 필요 없을 때 사용자에게 보낼 최종 답변"}
+{"workload":"direct|single|dependent|multi_source|iterative|execution","steps":[{"type":"search|read|code|shell|verify|repeat","query":"수행할 동작이나 검색어 또는 URL","lang":"search일 때 필수인 자료 언어","site":"web|wiki|github|npm|naver","newTab":false}],"goal":"독립적으로 이해되는 작업 요청","answer":"외부 도구가 필요 없을 때 사용자에게 보낼 최종 답변"}
 - 이어서 탐색할 때는 기존 탭을 사용해. 네이버에서 검색은 single read, site=naver, query=검색어야. 새 탭을 명시한 경우에만 newTab=true로 해.
-- workload부터 정해. 외부 동작 없음은 direct, 조회 1번은 single, 조회 뒤 계산 등 후속 실행은 dependent, 독립 자료 비교는 multi_source, 반복 검증은 iterative, 셸과 코드 실행은 execution이야.
+- workload부터 정해. 외부 동작 없음은 direct, 조회 1번은 single, 조회 뒤 계산 등 후속 실행은 dependent, 독립 자료 비교는 multi_source, 반복 검증은 iterative, 긴 셸 실행이나 복잡한 실행 작업은 execution이야. /task 없이도 여러 외부 단계·반복·긴 대기·앱을 닫아도 이어갈 작업이면 독립 장기 작업을 선택해. 한 번의 격리 코드 실행으로 완료할 수 있는 순수 계산이나 변환은 single code로 즉시 실행해.
 - 도구 없이 설명, 창작, 일상 대화, 단순 산수, 개념 비교가 가능하거나 추가 질문이 필요하면 steps를 비우고 answer에 답해. 방법을 묻는 설명과 실제 실행을 구분해. 로그인이나 키 입력을 원하면 사용자가 지정한 사이트의 공개 HTTPS 로그인 화면만 single read로 열어. 인증은 사용자가 보안 입력 카드에서 직접 승인해. 채팅으로 인증정보를 요구하거나 도구에 전달하지 마. 다른 상태 변경은 실행하지 말고 한계를 설명해.
 - 여행 조사에 필요한 장소·날짜 등 핵심 조건이 빠졌으면 이미 아는 내용을 제외하고 꼭 필요한 것만 물어봐. 계정 자료가 필요한데 연결이 선택되지 않았다면 외부에 검색하지 말고 커넥터에서 계정을 연결하거나 @로 지정하도록 안내해.
 - 그 외 단순 정보 조사 한 번은 search 하나. 특정 페이지 열기나 본문 한 번 읽고 요약은 read 하나. query에는 전체 https URL이나 해당 사이트에서 찾을 검색어만 넣어. 읽은 글을 요약하거나 번역, 서식 정리하는 것 자체는 별도 단계가 아니야.
-- 독립된 자료를 여럿 직접 열어 대조할 때에는 대상별 read 또는 search를 따로 만들어. 검색 후 원문 확인, 여러 번 반복 수집, 자료에서 수치 추출 후 계산, 실행 검증 등 앞 단계 결과를 써야 하는 작업은 단계마다 별개 항목을 작성해. URL 하나에서도 읽고 수를 세거나 집계하는 일은 read 다음에 shell이야. 셸 실행이나 코드 실행은 shell, 교차 검증은 verify, 반복 작업은 repeat야. 실제 실행 전에는 결과를 추측하지 마.
+- 독립된 자료를 여럿 직접 열어 대조할 때에는 대상별 read 또는 search를 따로 만들어. 검색 후 원문 확인, 여러 번 반복 수집, 자료에서 수치 추출 후 계산, 실행 검증 등 앞 단계 결과를 써야 하는 작업은 단계마다 별개 항목을 작성해. URL 하나에서도 읽고 수를 세거나 집계하는 일은 read 다음에 실행 단계야. 파일·네트워크·패키지·셸이나 여러 단계가 필요한 실행은 shell, 교차 검증은 verify, 반복 작업은 repeat야. 실제 코드 실행을 요구하거나 복잡한 계산·변환을 한 번의 격리 실행(최대 20초)으로 완료할 수 있으면 code 한 단계로 선택해. 단순 산수와 실행 방법 설명은 직접 답해. 이전에 완료된 동일 실행 결과는 반복 실행하지 말고 활용해. 실제 실행 전에는 결과를 추측하거나 실행했다고 주장하지 마.
 - 예를 들어 '두 서비스 가격표를 각각 확인해 12개월 총비용을 비교해 줘'는 read, read, shell이고 '이 사이트 제목을 알려줘'는 read 하나야. 과거 작업을 다시 수행하지 마. goal에는 사용자가 요청한 목표, 필요한 공개 대상과 제약만 담아. 개인 식별 정보나 메모리 원문을 도구에 넘기지 마.`;
 // A single proposed fetch cannot satisfy a downstream execution or
 // independent verification, even when the planner merged two steps.
@@ -301,15 +303,27 @@ function needsFollowup(text) {
       /비교|대조|검토|조사|열어|살펴|compare|review/i.test(text))
   );
 }
-export function routePlan(plan, request = "") {
+export function routePlan(plan, request = "", inlineAllowed = false) {
   const steps = plan.steps;
   if (
     !Array.isArray(steps) ||
     steps.some(
-      (s) => !["search", "read", "shell", "verify", "repeat"].includes(s?.type),
+      (s) =>
+        !["search", "read", "code", "shell", "verify", "repeat"].includes(
+          s?.type,
+        ),
     )
   )
     throw Error("plan");
+  if (
+    steps.length === 1 &&
+    steps[0].type === "code" &&
+    !["dependent", "multi_source", "iterative"].includes(plan.workload)
+  ) {
+    return inlineAllowed
+      ? { mode: "code" }
+      : { mode: "answer", text: "코드 실행을 시작하지 못했어요." };
+  }
   if (
     ["dependent", "multi_source", "iterative", "execution"].includes(
       plan.workload,
@@ -344,13 +358,31 @@ function measured(result, response) {
   if (Number.isSafeInteger(count) && count > 0) response.contextTokens = count;
   return response;
 }
-async function planChat(env, body, messages, emit) {
+async function planChat(env, body, messages, emit, owner) {
   messages[0].content += "\n" + planning + "\n" + searchLanguage;
+  const request = messages.at(-1).content;
+  const explicit = owner && explicitCodeRequest(request);
+  messages[0].content += owner
+    ? "\n인증된 즉시 코드 실행 경로 " +
+      (codeAvailable(env)
+        ? "사용 가능."
+        : "현재 실행기 비활성: 실제 실행이 필요하면 code를 선택하되 답변에 실행했다고 쓰지 마.") +
+      " code는 실제 한 번의 격리 실행이며, 최신 요청에 필요한 입력만 사용해. 코드 소스나 원문 데이터를 plan 단계에 복제하지 마."
+    : "\n현재 즉시 코드 실행 경로 없음. code 유형을 선택하지 마.";
   if (emit)
     messages[0].content +=
       "\nJSON 키를 workload, steps, goal, answer 순서로 쓰고 direct일 때만 answer에 본문을 넣으세요.";
-  const result = await jsonResponse(env, messages, "low", emit, "plan");
-  const decision = routePlan(JSON.parse(result.text), messages.at(-1).content);
+  // Do not stream speculative direct prose for an explicit run request.
+  const result = await jsonResponse(
+    env,
+    messages,
+    "low",
+    explicit ? undefined : emit,
+    "plan",
+  );
+  const decision = routePlan(JSON.parse(result.text), request, !!owner);
+  if (decision.mode === "code" || (explicit && decision.mode === "answer"))
+    return measured(result, await inlineCode(env, owner, request));
   return measured(
     result,
     decision.mode === "search"
@@ -358,7 +390,18 @@ async function planChat(env, body, messages, emit) {
       : decision,
   );
 }
-export async function chat(env, body, emit) {
+export async function chat(env, body, emit, trustedOwner) {
+  const latest = body.messages?.at(-1);
+  const owner =
+    typeof trustedOwner === "string" &&
+    trustedOwner &&
+    latest?.role === "user" &&
+    typeof latest.content === "string" &&
+    body.photo === undefined &&
+    !body.observation &&
+    !body.tool
+      ? trustedOwner
+      : null;
   if (body.photo !== undefined) {
     const last = body.messages?.at(-1);
     if (
@@ -455,8 +498,23 @@ export async function chat(env, body, emit) {
         content: JSON.stringify(String(body.observation).slice(0, 5000)),
       },
     );
-  else if (body.agent === true) return planChat(env, body, messages, emit);
-  else options.tools = tools;
+  else if (body.agent === true)
+    return planChat(env, body, messages, emit, owner);
+  else {
+    if (owner && explicitCodeRequest(latest.content))
+      return inlineCode(env, owner, latest.content);
+    options.tools =
+      owner && codeAvailable(env)
+        ? [
+            ...tools,
+            tool(
+              "inline_code",
+              "사용자가 요청한 한 번의 격리 코드 계산·변환을 현재 채팅에서 실행합니다. 실제 실행 요청 또는 도구가 필요한 계산에만 사용하고 단순 산수·설명에는 사용하지 마세요.",
+              {},
+            ),
+          ]
+        : tools;
+  }
   const result = await respond(
     env,
     messages,
@@ -465,6 +523,8 @@ export async function chat(env, body, emit) {
   );
   const action = result.output.find((item) => item.type === "function_call");
   if (action && !body.observation) {
+    if (action.name === "inline_code" && owner)
+      return measured(result, await inlineCode(env, owner, latest.content));
     const { site, query, newTab, lang } = JSON.parse(action.arguments);
     if (typeof query !== "string" || !query.trim()) throw Error("Bad query");
 

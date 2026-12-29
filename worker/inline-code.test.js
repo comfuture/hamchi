@@ -1,0 +1,354 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { chat, routePlan } from "./ai.js";
+import { explicitCodeRequest } from "./inline-code.js";
+import { streamChat } from "./chat-stream.js";
+import { pilot } from "./pilot/harness.js";
+const proposal = {
+  action: "execute",
+  language: "javascript",
+  source: "export function main(x) { return x*2; }",
+  input: 21,
+};
+const codePlan = { workload: "single", steps: [{ type: "code" }], answer: "" };
+const latest = "자바스크립트로 실제 코드 실행해 줘: 21*2";
+const body = (request = latest) => ({
+  agent: true,
+  messages: [{ role: "user", content: request }],
+});
+function fixture(decision = codePlan, output = "42", generated = proposal) {
+  const modelCalls = [],
+    sandboxCalls = [],
+    limits = [];
+  const env = {
+    CODE_EXECUTION_ENABLED: "true",
+    VAULT: {
+      getByName(owner) {
+        return {
+          async allow(key, limit, period) {
+            limits.push({ owner, key, limit, period });
+            return true;
+          },
+        };
+      },
+    },
+    LOADER: {
+      load(config) {
+        sandboxCalls.push(config);
+        return {
+          getEntrypoint() {
+            return {
+              async fetch(request) {
+                sandboxCalls.push(await request.json());
+                return new Response(output);
+              },
+            };
+          },
+        };
+      },
+    },
+    AI: {
+      gateway() {
+        return {
+          async run([{ query }]) {
+            modelCalls.push(query);
+            const policy = query.input[0].content;
+            const result = policy.includes("지금 사용자 요청 하나")
+              ? generated
+              : policy.includes("실제로 완료된 격리 코드 실행 결과")
+                ? { answer: "두 배는 42입니다." }
+                : decision;
+            return Response.json({
+              status: "completed",
+              output: [
+                {
+                  type: "message",
+                  content: [
+                    { type: "output_text", text: JSON.stringify(result) },
+                  ],
+                },
+              ],
+            });
+          },
+        };
+      },
+    },
+  };
+  return { env, modelCalls, sandboxCalls, limits };
+}
+
+test("routing independently selects direct, single sandbox, and durable jobs", () => {
+  assert.equal(
+    routePlan({ workload: "direct", steps: [], answer: "4" }, "2+2", true).mode,
+    "answer",
+  );
+  assert.equal(routePlan(codePlan, latest, true).mode, "code");
+  assert.equal(
+    routePlan({ ...codePlan, workload: "execution" }, latest, true).mode,
+    "code",
+  );
+  for (const p of [
+    { workload: "dependent", steps: [{ type: "read" }, { type: "code" }] },
+    { workload: "iterative", steps: [{ type: "code" }] },
+    { workload: "single", steps: [{ type: "shell" }] },
+  ])
+    assert.equal(routePlan(p, latest, true).mode, "job");
+  assert.equal(explicitCodeRequest(latest), true);
+  assert.equal(
+    explicitCodeRequest("파이썬 코드 실행하는 방법을 설명해 주세요"),
+    false,
+  );
+  assert.equal(explicitCodeRequest("2+2를 계산해 주세요"), false);
+});
+
+test("a signed normal chat executes once in-place, returns actual result, and charges the authenticated owner", async () => {
+  const { env, post, owners } = pilot();
+  const f = fixture();
+  env.AI = f.env.AI;
+  env.LOADER = f.env.LOADER;
+  env.CODE_EXECUTION_ENABLED = "true";
+  // No durable job is permitted for this single step.
+  env.JOBS.create = () => {
+    throw Error("unexpected durable job");
+  };
+  const response = await post(
+    "/chat",
+    {
+      ...body(),
+      owner: owners[1],
+      memory: "past memory private fixture",
+      instructions: "private preference",
+      messages: [
+        { role: "user", content: "private previous turn" },
+        ...body().messages,
+      ],
+    },
+    0,
+  );
+  assert.equal(response.mode, "answer");
+  assert.equal(response.job, undefined);
+  assert.equal(response.execution.status, "complete");
+  assert.match(response.text, /실제 코드 실행 결과 · javascript/);
+  assert.match(response.text, /    42/);
+  assert.equal(f.sandboxCalls.length, 2);
+  assert.equal(f.sandboxCalls[0].globalOutbound, null);
+  assert.equal(f.sandboxCalls[0].limits.subRequests, 0);
+  assert.deepEqual(f.sandboxCalls[0].env, {});
+  assert.equal(f.sandboxCalls[1], 21);
+  assert.equal(f.modelCalls.length, 3);
+  for (const query of f.modelCalls.slice(1)) {
+    assert.doesNotMatch(
+      JSON.stringify(query.input),
+      /past memory private fixture|private preference|private previous turn/,
+    );
+    assert.equal(query.tools, undefined);
+  }
+  // Spoofed body owner not used by the real authenticated entry point:
+  assert.equal(await env.VAULT.getByName(owners[0]).allow("code", 1), false);
+  assert.equal(await env.VAULT.getByName(owners[1]).allow("code", 1), true);
+});
+
+test("explicit run cannot be turned into a speculative streamed direct answer", async () => {
+  const f = fixture({
+    workload: "direct",
+    steps: [],
+    answer: "I ran it but this is speculative",
+  });
+  const res = streamChat((emit) => chat(f.env, body(), emit, "owner"));
+  const frames = (await res.text()).trim().split("\n").map(JSON.parse);
+  assert.equal(frames.length, 1);
+  assert.equal(frames[0].result.execution.status, "complete");
+  assert.doesNotMatch(frames[0].result.text, /speculative/);
+  assert.equal(f.sandboxCalls.length, 2);
+  assert.deepEqual(f.limits, [
+    { owner: "owner", key: "code", limit: 5, period: undefined },
+    { owner: "budget", key: "code", limit: 30, period: undefined },
+    { owner: "budget", key: "code-month", limit: 900, period: "month" },
+  ]);
+});
+
+test("general math remains direct, explicit /task and long work continue as jobs", async () => {
+  let f = fixture({ workload: "direct", steps: [], answer: "4" });
+  assert.equal(
+    (await chat(f.env, body("2+2를 계산해 줘"), undefined, "owner")).text,
+    "4",
+  );
+  assert.equal(f.sandboxCalls.length, 0);
+  assert.equal(
+    (await chat(f.env, body("/task " + latest), undefined, "owner")).mode,
+    "job",
+  );
+  assert.equal(f.modelCalls.length, 1);
+  f = fixture({
+    workload: "dependent",
+    steps: [{ type: "search" }, { type: "code" }],
+    goal: "조사하고 집계",
+  });
+  assert.equal(
+    (
+      await chat(
+        f.env,
+        body("두 사이트를 찾아 자료를 집계해줘"),
+        undefined,
+        "owner",
+      )
+    ).mode,
+    "job",
+  );
+  assert.equal(f.sandboxCalls.length, 0);
+});
+
+test("disabled, invalid, denied and failed code never masquerade as a success or retry", async () => {
+  let f = fixture();
+  delete f.env.CODE_EXECUTION_ENABLED;
+  let result = await chat(f.env, body(), undefined, "owner");
+  assert.equal(result.execution.status, "unavailable");
+  assert.equal(f.sandboxCalls.length, 0);
+  f = fixture(codePlan, "42", { ...proposal, language: "shell" });
+  result = await chat(f.env, body(), undefined, "owner");
+  assert.equal(result.execution.status, "not_run");
+  assert.equal(f.sandboxCalls.length, 0);
+  f = fixture(codePlan, "invalid response");
+  result = await chat(f.env, body(), undefined, "owner");
+  assert.equal(result.execution.status, "failed");
+  assert.doesNotMatch(result.text, /실제 코드 실행 결과/);
+  assert.equal(f.sandboxCalls.length, 2);
+  assert.equal(f.modelCalls.length, 2);
+  f = fixture();
+  f.env.VAULT.getByName = () => ({ allow: async () => false });
+  result = await chat(f.env, body(), undefined, "owner");
+  assert.equal(result.execution.status, "failed");
+  assert.match(result.text, /한도/);
+  assert.equal(f.sandboxCalls.length, 0);
+  f = fixture();
+  result = await chat(f.env, { ...body(), owner: "spoofed" });
+  assert.equal(result.execution, undefined);
+  assert.equal(f.sandboxCalls.length, 0);
+});
+
+test("non-explicit single code plan streams no speculative prose and returns only a terminal result", async () => {
+  const f = fixture();
+  const run = f.env.AI.gateway().run;
+  f.env.AI.gateway = () => ({
+    async run(requests) {
+      const query = requests[0].query;
+      if (!query.stream) return run(requests);
+      const plan = JSON.stringify({
+        ...codePlan,
+        answer: "not executed yet private plan",
+      });
+      const item = {
+        type: "message",
+        role: "assistant",
+        phase: "final_answer",
+        id: "plan",
+      };
+      const events = [
+        { type: "response.output_item.added", item },
+        { type: "response.output_text.delta", item_id: "plan", delta: plan },
+        {
+          type: "response.completed",
+          response: {
+            status: "completed",
+            output: [
+              { ...item, content: [{ type: "output_text", text: plan }] },
+            ],
+          },
+        },
+      ];
+      return new Response(
+        events.map((e) => "data: " + JSON.stringify(e) + "\n\n").join(""),
+        { headers: { "Content-Type": "text/event-stream" } },
+      );
+    },
+  });
+  const res = streamChat((emit) =>
+    chat(f.env, body("주어진 21을 두 배로 변환해 주세요"), emit, "owner"),
+  );
+  const frames = (await res.text()).trim().split("\n").map(JSON.parse);
+  assert.equal(frames.length, 1);
+  assert.equal(frames[0].result.execution.status, "complete");
+  assert.doesNotMatch(frames[0].result.text, /private plan/);
+  assert.equal(f.sandboxCalls.length, 2);
+});
+
+test("legacy authenticated chat can execute explicit current-turn code and a selected inline tool", async () => {
+  let f = fixture();
+  let result = await chat(
+    f.env,
+    { ...body(), agent: false },
+    undefined,
+    "owner",
+  );
+  assert.equal(result.execution.status, "complete");
+  assert.equal(f.sandboxCalls.length, 2);
+  f = fixture();
+  const run = f.env.AI.gateway().run;
+  f.env.AI.gateway = () => ({
+    async run(requests) {
+      if (requests[0].query.tools) {
+        assert.ok(
+          requests[0].query.tools.some((t) => t.name === "inline_code"),
+        );
+        return Response.json({
+          status: "completed",
+          output: [
+            { type: "function_call", name: "inline_code", arguments: "{}" },
+          ],
+        });
+      }
+      return run(requests);
+    },
+  });
+  result = await chat(
+    f.env,
+    { ...body("복잡한 변환을 계산해 줘"), agent: false },
+    undefined,
+    "owner",
+  );
+  assert.equal(result.execution.status, "complete");
+  assert.equal(f.sandboxCalls.length, 2);
+});
+
+test("missing explicit inputs and unsupported execution clarify without sandbox or forwarding private context", async () => {
+  const f = fixture(codePlan, "42", {
+    action: "clarify",
+    question: "계산할 값이 필요해요.",
+  });
+  const result = await chat(
+    f.env,
+    { ...body("파이썬으로 이전 값 계산해 줘"), memory: "private fixture data" },
+    undefined,
+    "owner",
+  );
+  assert.equal(result.execution.status, "not_run");
+  assert.match(result.text, /아직 코드를 실행하지 않았어요/);
+  assert.equal(f.sandboxCalls.length, 0);
+  assert.equal(f.limits.length, 0);
+  assert.equal(f.modelCalls.length, 2);
+  assert.doesNotMatch(
+    JSON.stringify(f.modelCalls[1].input),
+    /private fixture data/,
+  );
+});
+
+test("interpretation failure still returns verified sandbox output with no extra execution", async () => {
+  const f = fixture();
+  const run = f.env.AI.gateway().run;
+  f.env.AI.gateway = () => ({
+    async run(requests) {
+      if (
+        requests[0].query.input[0].content.includes(
+          "실제로 완료된 격리 코드 실행 결과",
+        )
+      )
+        throw Error("fixture interpretation outage");
+      return run(requests);
+    },
+  });
+  const result = await chat(f.env, body(), undefined, "owner");
+  assert.equal(result.execution.status, "complete");
+  assert.match(result.text, /실제 코드 실행 결과/);
+  assert.match(result.text, /    42/);
+  assert.equal(f.sandboxCalls.length, 2);
+});
