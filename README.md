@@ -169,6 +169,20 @@ npx wrangler secret list
 
 새 Worker에서만 32바이트 이상 난수로 만든 `VAULT_KEY`를 Worker secret으로 등록합니다. 기존 키를 교체하면 이전 데이터 복호화가 불가능합니다. 앱에 공급자 키나 Vault 키를 넣지 않습니다.
 
+### 선택 기능: 격리된 코드 실행기 (Workers Paid)
+
+장기 작업에서 순수 계산, JSON/CSV 및 텍스트 변환은 셸을 시작하지 않고 [Dynamic Workers](https://developers.cloudflare.com/dynamic-workers/)에서 JavaScript/TypeScript/Python으로 실행할 수 있습니다. TypeScript는 실행 전에 문법만 변환하며 타입 검사를 하지 않습니다. Python은 초기화 시간이 더 길 수 있습니다. 외부 네트워크, 파일, 패키지 설치가 필요한 작업은 기존 셸을 사용합니다. 코드 실행기는 데이터와 JSON 결과만 전달하며 별도의 네트워크, 환경변수 및 서비스 바인딩 없이 매번 새 격리 Worker를 생성합니다.
+
+기본 배포 설정은 변경되지 않으며 코드 실행기는 비활성화되어 있습니다. Workers Paid에서 선택적으로 사용하려면 `worker` 디렉터리에서 다음과 같이 설정을 생성하고 내용을 검토하세요. 이 파일은 기본 설정과 동일한 리소스를 참조하므로 배포 전 계정을 반드시 확인해야 합니다.
+
+```sh
+node paid-config.mjs
+# 검토 및 유료 기능 활성화 결정 후에만:
+npx wrangler deploy --config wrangler.paid.generated.jsonc
+```
+
+[Dynamic Workers 요금 안내](https://developers.cloudflare.com/dynamic-workers/pricing/)의 포함 한도(월간 1,000개 고유 생성, 초과 시 추가 요금 $0.002/개/일)를 고려하여 이 배포에서는 설치별 UTC 일 5회, 전체 UTC 일 30회·UTC 월 900회의 실행 예약 한도를 적용합니다. 실패한 실행도 예약 한도를 소모하며 자동 재시도하지 않습니다. 동일 코드를 재사용해 상태나 입력이 섞이지 않도록 매번 새로운 Worker를 사용합니다. 한도는 이 배포의 자체 제한일 뿐 Cloudflare 청구 주기, 다른 Worker 사용량 및 CPU/요청 요금을 보장하지 않습니다. 설정을 다시 생성할 때 기존 환경 변수와 충돌하면 중단합니다. 비활성 배포, 오류 또는 한도 도달 시 기존 셸로 전환할 수 있습니다.
+
 ### Google Play 자동 등록
 
 0.1.1(버전 코드 2)부터 Play에서 설치하거나 업데이트한 앱은 처음 열 때 기기 공개키를 등록합니다. 통신이 끊기면 다음 요청에서 재시도합니다. Play 스토어에 테스터 계정으로 로그인하고 기기가 Play 인증 상태인지 확인하세요. 등록 요청이 동시에 발생해도 한 번만 처리합니다.

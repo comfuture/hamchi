@@ -13,3 +13,5 @@ google-services.json
 GoogleService-Info.plist
 *firebase-adminsdk*.json
 *service-account*.json
+
+worker/wrangler.paid.generated.jsonc

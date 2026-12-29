@@ -14,6 +14,7 @@ const toolLabels = {
   'poppy': '기업 연결',
   'browser': '브라우저',
   'shell': '셸',
+  'code': '코드 실행',
   'search': '검색',
 };
 String jobStatus(Json data) => switch (data['status']) {
@@ -589,6 +590,8 @@ class JobStep extends StatelessWidget {
     final extra = event['parallel'] as List? ?? const [];
     final name = extra.isNotEmpty
         ? '병렬 검색 ${extra.length + 1}건'
+        : event['tool'] == 'code'
+        ? '코드 실행 · ${event['language'] ?? ''}'
         : toolLabels[event['tool']] ?? '도구';
     final waiting = result == null;
     return Column(
@@ -627,6 +630,8 @@ class JobStep extends StatelessWidget {
                   ? Icons.link
                   : event['tool'] == 'shell'
                   ? Icons.terminal
+                  : event['tool'] == 'code'
+                  ? Icons.code
                   : event['tool'] == 'browser'
                   ? CupertinoIcons.globe
                   : CupertinoIcons.search,

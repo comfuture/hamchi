@@ -391,8 +391,10 @@ export class Vault extends DurableObject {
       await tx.delete("fcm");
     });
   }
-  async allow(action, limit) {
-    const today = new Date().toISOString().slice(0, 10);
+  async allow(action, limit, period = "day") {
+    const today = new Date()
+      .toISOString()
+      .slice(0, period === "month" ? 7 : 10);
     const k = "usage:" + action;
     return this.ctx.storage.transaction(async (tx) => {
       let u = await tx.get(k);

@@ -251,3 +251,36 @@ test("chat and durable tasks use bounded, device-specific Markdown tables", asyn
     });
   }
 });
+
+test("code action is offered only with the opt-in Loader and suppressed after failure", async () => {
+  const entries = [{ kind: "user", message: "calculate" }];
+  const output = JSON.stringify({
+    tool: "code",
+    input: JSON.stringify({
+      language: "typescript",
+      source: "export function main(x:number){return x*2}",
+      input: 21,
+    }),
+    summary: "계산",
+  });
+  const env = model(output);
+  env.CODE_EXECUTION_ENABLED = "true";
+  await assert.rejects(decide(env, entries, false), /invalid action/);
+  env.LOADER = { load() {} };
+  const action = await decide(env, entries, false);
+  assert.equal(action.tool, "code");
+  assert.equal(action.language, "typescript");
+  await assert.rejects(
+    decide(
+      env,
+      [
+        ...entries,
+        { kind: "result", tool: "code", failed: true, output: "limit" },
+      ],
+      false,
+    ),
+    /invalid action/,
+  );
+  env.CODE_EXECUTION_ENABLED = "false";
+  await assert.rejects(decide(env, entries, false), /invalid action/);
+});
