@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'api.dart';
+import 'code_history.dart';
 import 'poppy_auth.dart';
 import 'style.dart';
 
@@ -588,10 +589,15 @@ class JobStep extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final extra = event['parallel'] as List? ?? const [];
+    final code = event['tool'] == 'code'
+        ? codeHistoryDisplay(event['input'], event['language'])
+        : null;
     final name = extra.isNotEmpty
         ? '병렬 검색 ${extra.length + 1}건'
-        : event['tool'] == 'code'
-        ? '코드 실행 · ${event['language'] ?? ''}'
+        : code != null
+        ? code.language.isEmpty
+              ? '코드 실행'
+              : '코드 실행 · ${code.language}'
         : toolLabels[event['tool']] ?? '도구';
     final waiting = result == null;
     return Column(
@@ -647,7 +653,7 @@ class JobStep extends StatelessWidget {
               style: bold,
             ),
             subtitle: Text(
-              event['input'],
+              code?.source.trimLeft() ?? event['input'],
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(color: muted, fontSize: 12),
@@ -657,8 +663,16 @@ class JobStep extends StatelessWidget {
             children: [
               const Divider(color: Colors.white12),
               SelectableText(
-                [event['input'], for (final q in extra) q['input']].join('\n'),
-                style: const TextStyle(color: lilac, fontSize: 13),
+                code?.source ??
+                    [
+                      event['input'],
+                      for (final q in extra) q['input'],
+                    ].join('\n'),
+                style: TextStyle(
+                  color: lilac,
+                  fontSize: 13,
+                  fontFamily: code == null ? null : 'monospace',
+                ),
               ),
               const SizedBox(height: 8),
               SelectableText(
