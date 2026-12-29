@@ -65,9 +65,21 @@ export async function decide(env, entries, final, skipSearch = false) {
   const results = history.filter((e) => e.kind === "result");
   const remainingSteps =
     maxSteps - results.reduce((n, r) => n + (r.searchCount ?? 1), 0);
-  final ||= remainingSteps <= 0;
-  const last = results.at(-1);
-  const fallback = !final && last?.tool === "code" && last.failed === true;
+  const codeFailure = results.findLastIndex(
+    (r) => r.tool === "code" && r.failed === true,
+  );
+  const fallbackResult =
+    codeFailure < 0
+      ? null
+      : results.slice(codeFailure + 1).find((r) => r.tool === "shell");
+  // Shell returns an explicit exit code even if the process itself failed.
+  const fallbackSucceeded =
+    fallbackResult?.failed !== true &&
+    /^exit 0(?:\n|$)/.test(fallbackResult?.output ?? "");
+  const fallbackUnverified = codeFailure >= 0 && !fallbackSucceeded;
+  final ||=
+    remainingSteps <= 0 || (fallbackUnverified && Boolean(fallbackResult));
+  const fallback = !final && fallbackUnverified;
   const budget = searchBudget(
     history,
     final || skipSearch ? 0 : remainingSteps,
@@ -113,7 +125,7 @@ export async function decide(env, entries, final, skipSearch = false) {
             : "") +
           " 실행 이력의 성공한 결과로만 실제 실행했다고 보고하세요. 계획, 제안, 실패를 실행 성공이나 재시도로 표현하지 마세요." +
           (fallback
-            ? " 직전 code 실행이 실패했습니다. 같은 코드 실행을 재시도하지 마세요. 사용자가 다른 언어를 금지하지 않았고 독립적인 동등 계산이 가능하면 shell의 Python 표준 라이브러리 또는 BusyBox로 실제 실행해 검증하세요. 사용자가 특정 언어만 허용했거나 안전한 동등 계산이 불가능하면 finish로 실패를 알려주세요. 기존 목적을 벗어나거나 외부 네트워크, 파일, 패키지 설치를 사용하지 마세요. 실제 사용한 도구와 언어를 정확히 밝히고 실행 결과 전에는 성공했다고 말하지 마세요."
+            ? " 직전 code 실행이 실패했습니다. 같은 코드 실행을 재시도하지 마세요. 대체 실행에 사용할 언어가 사용자의 언어 제한을 만족하고 독립적인 동등 계산이 가능하면 shell의 Python 표준 라이브러리 또는 BusyBox로 실제 실행해 검증하세요. 대체 실행의 언어가 사용자 제한에 어긋나거나 안전한 동등 계산이 불가능하면 finish로 실패를 알려주세요. 기존 목적을 벗어나거나 외부 네트워크, 파일, 패키지 설치를 사용하지 마세요. Python만 요청한 경우 Python 표준 라이브러리 셸 계산은 허용됩니다. 실제 사용한 도구와 언어를 정확히 밝히고 실행 결과 전에는 성공했다고 말하지 마세요."
             : "") +
           tableGuidance(first.tableColumns) +
           guidance +
@@ -170,7 +182,7 @@ export async function decide(env, entries, final, skipSearch = false) {
       : {}),
     summary: str(a.summary, 250),
     message:
-      tool === "finish" && last?.tool === "code" && last.failed === true
+      tool === "finish" && fallbackUnverified
         ? "코드 실행에 실패했으며 대체 실행도 확인되지 않았습니다. 실행 결과를 검증하지 못했습니다."
         : message,
   };

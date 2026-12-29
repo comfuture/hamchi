@@ -306,6 +306,7 @@ test("code failure requires a real independent shell action rather than invented
         "finish",
       ]);
       assert.match(req.input[0].content, /실제 실행해 검증/);
+      assert.match(req.input[0].content, /Python만 요청한 경우 Python/);
       assert.match(req.input[0].content, /실행 결과 전에는 성공했다고 말하지/);
     },
   );
@@ -331,4 +332,31 @@ test("code failure requires a real independent shell action rather than invented
     true,
   );
   assert.match(last.message, /대체 실행도 확인되지 않았습니다/);
+});
+
+test("failed shell fallback cannot be claimed as success; only actual exit 0 verifies", async () => {
+  const base = [
+    { message: "Python으로만 계산" },
+    { kind: "result", tool: "code", failed: true, output: "error" },
+  ];
+  for (const result of [
+    { failed: true, output: "limit" },
+    { output: "exit 1\nerror" },
+  ]) {
+    const env = model('{"tool":"finish","message":"재시도 성공"}', (req) =>
+      assert.deepEqual(req.text.format.schema.properties.tool.enum, ["finish"]),
+    );
+    const response = await decide(
+      env,
+      [...base, { kind: "result", tool: "shell", ...result }],
+      false,
+    );
+    assert.match(response.message, /대체 실행도 확인되지 않았습니다/);
+  }
+  const response = await decide(
+    model('{"tool":"finish","message":"Python 셸로 42를 확인했습니다."}'),
+    [...base, { kind: "result", tool: "shell", output: "exit 0\n42\n" }],
+    false,
+  );
+  assert.equal(response.message, "Python 셸로 42를 확인했습니다.");
 });
