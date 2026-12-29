@@ -12,6 +12,7 @@ test(
   export {ScheduleOwner} from "./schedules.js";
   export class Vault extends DurableObject {
     async taskEvent(id, seq, event, status) {
+      if (seq === 0 && event.goal === 'fixture temporarily failing') throw Error('fixture transient');
       const key = 'result:'+id+':'+seq;
       if (!await this.ctx.storage.get(key)) await this.ctx.storage.put(key,{event,status});
       return true;
@@ -75,6 +76,11 @@ test(
         },
       };
       const created = await post("owner-a", request);
+      await post("owner-a", {
+        ...request,
+        operationId: "fixture-create-2",
+        spec: { ...request.spec, goal: "fixture temporarily failing" },
+      });
       const duplicate = await post("owner-a", request);
       assert.equal(created.changed, duplicate.changed);
       assert.equal((await post("owner-b", { op: "list" })).items.length, 0);
@@ -86,6 +92,11 @@ test(
       const read = await post("owner-a", { op: "list" });
       assert.equal(read.items[0].status, "complete");
       assert.equal(read.items[0].last.status, "complete");
+      assert.equal(read.items[1].status, "complete");
+      assert.ok(
+        read.items[1].pending,
+        "failed occurrence retains a durable retry",
+      );
     } finally {
       await mf.dispose();
     }

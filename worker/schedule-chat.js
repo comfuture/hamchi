@@ -1,25 +1,49 @@
 import { jsonResponse } from "./openai.js";
-import { scheduleIntent, localToUtc, nextOccurrence } from "./schedule-core.js";
+import {
+  scheduleIntent,
+  localToUtc,
+  nextOccurrence,
+  zoneParts,
+} from "./schedule-core.js";
 export function resolveTime(spec, now) {
-  if (!spec) return spec;
+  if (!spec || typeof spec !== "object" || Array.isArray(spec)) return null;
   let at;
-  if (
-    Number.isInteger(spec.delayMinutes) &&
-    spec.delayMinutes >= 1 &&
-    spec.delayMinutes <= 527040
-  )
-    at = now + spec.delayMinutes * 60000;
-  else if (
-    typeof spec.localDate === "string" &&
-    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(spec.localDate)
-  ) {
-    at = localToUtc(spec.localDate.match(/\d+/g).map(Number), spec.zone);
-  } else if (spec.repeat === "hourly") at = now + 3600000;
-  else if (["daily", "weekly"].includes(spec.repeat))
-    at = nextOccurrence({ ...spec, at: now }, now);
-  else if (Number.isSafeInteger(spec.at)) at = spec.at;
+  try {
+    // Validate timezone even for relative/hourly input, and fail closed on
+    // malformed model values (including an explicit invalid local date).
+    if (typeof spec.zone !== "string") throw Error("zone");
+    zoneParts(now, spec.zone);
+    if (spec.delayMinutes != null) {
+      if (
+        Number.isInteger(spec.delayMinutes) &&
+        spec.delayMinutes >= 1 &&
+        spec.delayMinutes <= 527040
+      )
+        at = now + spec.delayMinutes * 60000;
+    } else if (spec.localDate != null) {
+      if (
+        typeof spec.localDate === "string" &&
+        /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(spec.localDate)
+      )
+        at = localToUtc(spec.localDate.match(/\d+/g).map(Number), spec.zone);
+    } else if (spec.repeat === "hourly") at = now + 3600000;
+    else if (["daily", "weekly"].includes(spec.repeat)) {
+      if (
+        Number.isInteger(spec.hour) &&
+        spec.hour >= 0 &&
+        spec.hour <= 23 &&
+        Number.isInteger(spec.minute) &&
+        spec.minute >= 0 &&
+        spec.minute <= 59
+      )
+        at = nextOccurrence({ ...spec, at: now }, now);
+    }
+  } catch {
+    // Missing at invalidates the schedule at the DO's independent boundary.
+  }
   return { ...spec, at };
 }
+
 const line = (s) => {
   const time =
     s.nextAt === null
@@ -37,6 +61,11 @@ export async function scheduleRequest(env, access, body) {
   const { items } = await stub.manage(access.owner, { op: "list" });
   const zone = typeof body.zone === "string" ? body.zone : "Asia/Seoul";
   const now = Date.now();
+  try {
+    zoneParts(now, zone);
+  } catch {
+    return { mode: "answer", text: "시간대를 IANA 이름으로 입력해 주세요." };
+  }
   const result = await jsonResponse(env, [
     {
       role: "system",
@@ -59,7 +88,28 @@ export async function scheduleRequest(env, access, body) {
       }),
     },
   ]);
-  const parsed = JSON.parse(result.text);
+  let parsed;
+  try {
+    parsed = JSON.parse(result.text);
+  } catch {}
+  if (
+    !parsed ||
+    typeof parsed !== "object" ||
+    ![
+      "none",
+      "clarify",
+      "list",
+      "create",
+      "update",
+      "pause",
+      "resume",
+      "delete",
+    ].includes(parsed.op)
+  )
+    return {
+      mode: "answer",
+      text: "예약 요청을 확인하지 못했어요. 다시 시도해 주세요.",
+    };
   if (parsed.op === "none") return null;
   if (parsed.op === "clarify")
     return {
@@ -104,21 +154,22 @@ export async function scheduleRequest(env, access, body) {
   }
 }
 export function isScheduleChat(body) {
+  if (!body || !Array.isArray(body.messages)) return false;
+  const last = body.messages.at(-1);
   return (
     body.agent === true &&
     !body.photo &&
     !body.observation &&
     !body.tool &&
-    body.messages?.at(-1)?.role === "user" &&
-    (scheduleIntent.test(body.messages.at(-1).content) ||
+    last?.role === "user" &&
+    typeof last.content === "string" &&
+    (scheduleIntent.test(last.content) ||
       (body.messages
         .slice(-4, -1)
         .some(
           (m) =>
-            m.role === "assistant" && String(m.content).includes("예약 작업"),
+            m?.role === "assistant" && String(m.content).includes("예약 작업"),
         ) &&
-        /변경|바꿔|삭제|취소|일시정지|재개|쉬어/.test(
-          body.messages.at(-1).content,
-        )))
+        /변경|바꿔|삭제|취소|일시정지|재개|쉬어/.test(last.content)))
   );
 }
